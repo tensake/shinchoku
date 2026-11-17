@@ -370,7 +370,10 @@ pub async fn change_password(
     password: String,
 ) -> Result<()> {
     validate_password(&password)?;
-    if current == password || current.len() > 1024 {
+    if current.len() > 1024 {
+        return Err(Error::bad("Current password must be at most 1024 bytes"));
+    }
+    if current == password {
         return Err(Error::bad(
             "Choose a new password different from your current password",
         ));

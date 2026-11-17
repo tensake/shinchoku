@@ -77,9 +77,9 @@ async fn me(Basic(identity): Basic) -> impl IntoResponse {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct PasswordChange {
-    pub current_password: String,
-    pub password: String,
+struct PasswordChange {
+    current_password: String,
+    password: String,
 }
 
 async fn password(

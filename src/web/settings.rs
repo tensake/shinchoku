@@ -3,7 +3,7 @@ use std::net::SocketAddr;
 use axum::{
     Form,
     extract::{ConnectInfo, Multipart, OriginalUri, Query, State},
-    http::HeaderMap,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
 use leptos::prelude::*;
@@ -16,8 +16,8 @@ use super::{
 };
 use crate::{
     App,
-    api::{PasswordChange, Sharing},
-    auth::{self, Profile, Web},
+    api::Sharing,
+    auth::{self, Identity, Profile, Web},
     backup::{self, Settings, THEMES},
     error::Error,
     progress,
@@ -49,19 +49,52 @@ pub async fn page(
         Ok(identity) => identity,
         Err(redirect) => return Ok(redirect.into_response()),
     };
-    if identity.active().is_err() {
+    render_page(&identity, tab, notice.saved.unwrap_or(false), None)
+}
+
+fn render_page(
+    identity: &Identity,
+    tab: &str,
+    saved: bool,
+    error: Option<Error>,
+) -> UiResult<Response> {
+    let user = &identity.user;
+    let initial = identity.active().is_err();
+    let status = error.as_ref().map_or(StatusCode::OK, |error| error.status);
+    let message = error.as_ref().map(|error| {
+        if error.status == StatusCode::UNAUTHORIZED {
+            "The current password could not be verified. Enter the password you used to sign in."
+        } else {
+            error.message.as_str()
+        }
+    });
+    let html = if initial {
         let body = view! {
             <main class="login-shell"><section class="panel login-panel">
                 <div class="login-brand">{icon("shield")}"Account setup"</div>
                 <h1>"Change your password"</h1>
-                <p>"Choose a password only you know before using Shinchoku."</p>
-                {password_form()}
+                <p>"Enter the temporary password you used to sign in, then choose a new password."</p>
+                {password_form(user, true, message)}
                 <form method="post" action="/logout"><button class="button" type="submit">"Sign out"</button></form>
             </section></main>
         };
-        return Ok(frame("Change password", &identity.user.theme, body).into_response());
+        frame("Change password", &user.theme, body)
+    } else {
+        settings_page(user, tab, saved, message)?
+    };
+    let mut response = (status, html).into_response();
+    if let Some(error) = error {
+        error.apply_retry_header(&mut response);
     }
-    let user = identity.user;
+    Ok(response)
+}
+
+fn settings_page(
+    user: &Profile,
+    tab: &str,
+    saved: bool,
+    message: Option<&str>,
+) -> UiResult<axum::response::Html<String>> {
     let title = TABS
         .iter()
         .find(|(key, _)| *key == tab)
@@ -71,10 +104,10 @@ pub async fn page(
         <a href=format!("/settings/{key}") aria-current=(key == tab).then_some("page")>{title}</a>
     }).collect_view();
     let contents = match tab {
-        "profile" => profile_form(&user).into_any(),
-        "appearance" => appearance_form(&user).into_any(),
-        "sharing" => sharing_form(&user).into_any(),
-        "password" => password_form().into_any(),
+        "profile" => profile_form(user).into_any(),
+        "appearance" => appearance_form(user).into_any(),
+        "sharing" => sharing_form(user).into_any(),
+        "password" => password_form(user, false, message).into_any(),
         _ => backup_forms().into_any(),
     };
     let body = view! {
@@ -83,12 +116,12 @@ pub async fn page(
             <nav class="settings-tabs" aria-label="Settings">{tabs}</nav>
             <section class="panel padded settings-panel">
                 <h2>{title}</h2>
-                {notice.saved.unwrap_or(false).then(|| view! { <p class="notice" role="status">"Settings saved."</p> })}
+                {saved.then(|| view! { <p class="notice" role="status">"Settings saved."</p> })}
                 {contents}
             </section>
         </div>
     };
-    Ok(shell(&user, "settings", "Settings", body).into_response())
+    Ok(shell(user, "settings", "Settings", body))
 }
 
 fn profile_form(user: &Profile) -> impl IntoView {
@@ -140,13 +173,21 @@ fn sharing_form(user: &Profile) -> impl IntoView {
     }
 }
 
-fn password_form() -> impl IntoView {
+fn password_form(user: &Profile, initial: bool, message: Option<&str>) -> impl IntoView + use<> {
+    let current_label = if initial {
+        "Temporary password"
+    } else {
+        "Current password"
+    };
     view! {
         <form class="stack form" method="post" action="/settings/password">
-            <label>"Current password"<input name="current_password" type="password" autocomplete="current-password" maxlength="1024" required /></label>
+            <input type="hidden" name="username" autocomplete="username" value=user.username.clone() />
+            {message.map(|message| view! { <p class="notice error" role="alert">{message.to_owned()}</p> })}
+            <label>{current_label}<input name="current_password" type="password" autocomplete="current-password" maxlength="1024" required /></label>
             <label>"New password"<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required />
                 <small>"Use at least 12 characters. Changing your password signs you out of all sessions."</small>
             </label>
+            <label>"Confirm new password"<input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></label>
             <button class="button primary" type="submit">"Change password"</button>
         </form>
     }
@@ -228,19 +269,39 @@ pub async fn sharing(
     Ok(Redirect::to("/settings/sharing?saved=true").into_response())
 }
 
+#[derive(Deserialize)]
+pub struct PasswordForm {
+    current_password: String,
+    password: String,
+    #[serde(default)]
+    confirm_password: String,
+}
+
 pub async fn password(
     State(app): State<App>,
     Web(identity): Web,
     peer: ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Form(form): Form<PasswordChange>,
+    Form(form): Form<PasswordForm>,
 ) -> UiResult<Response> {
     let identity = match guard(identity, true) {
         Ok(identity) => identity,
         Err(redirect) => return Ok(redirect.into_response()),
     };
     let ip = auth::request_ip(&app, &headers, Some(&peer))?;
-    auth::change_password(&app, &identity, ip, form.current_password, form.password).await?;
+    let change = if form.password == form.confirm_password {
+        auth::change_password(&app, &identity, ip, form.current_password, form.password).await
+    } else {
+        Err(Error::bad(
+            "Enter the same new password in both new password fields.",
+        ))
+    };
+    if let Err(error) = change {
+        if error.status.is_client_error() {
+            return render_page(&identity, "password", false, Some(error));
+        }
+        return Err(error.into());
+    }
     with_cookie(
         Redirect::to("/login?changed=true"),
         auth::expired_cookie(&app),

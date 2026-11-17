@@ -30,6 +30,8 @@ To recover the bootstrap account, set `UNSECURE_ADMIN_RECOVERY_PASSWORD` to a hi
 
 ### Server configuration
 
+Set these variables in the process environment or in `.env` in the server's working directory. Process environment values take precedence.
+
 | Environment variable | Default | Purpose |
 | --- | --- | --- |
 | `DATABASE_URL` | Required | PostgreSQL connection string. The server runs migrations at startup. |

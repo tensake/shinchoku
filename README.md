@@ -15,14 +15,13 @@ docker run --name shinchoku-db -d \
   -v shinchoku-db:/var/lib/postgresql/data postgres:17
 ```
 
-Start the app after PostgreSQL is ready:
+Save this in `.env` in the repository root after PostgreSQL is ready:
 
-```sh
-export DATABASE_URL='postgres://shinchoku:local-dev-password@127.0.0.1:5432/shinchoku'
-cargo run --locked --release
+```dotenv
+DATABASE_URL=postgres://shinchoku:local-dev-password@127.0.0.1:5432/shinchoku
 ```
 
-Open [Shinchoku](http://localhost:1040). On first startup, the server applies migrations and prints a randomly generated temporary password for `admin` to standard error. Sign in, replace the temporary password, then open **Administration** to provision learners.
+Run `cargo run --locked` from the repository root. An exported `DATABASE_URL` takes precedence over `.env`. Wait for the server to say it is listening, then open [Shinchoku](http://localhost:1040). On first startup, the server applies migrations and prints a randomly generated temporary password for `admin` to standard error. Sign in, replace the temporary password, then open **Administration** to provision learners.
 
 - [Operator guide](docs/guide.md)
 - [REST API and integration guide](docs/api.md)

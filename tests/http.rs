@@ -576,7 +576,45 @@ async fn browser_session_setup_and_rate_limit(db: PgPool) {
     )
     .await;
     assert!(String::from_utf8_lossy(&page).contains("Change your password"));
-    let form = "current_password=temporary+admin+recovery&password=a+new+admin+password";
+    for (form, status, message) in [
+        (
+            "current_password=temporary+admin+recovery&password=temporary+admin+recovery&confirm_password=temporary+admin+recovery",
+            StatusCode::BAD_REQUEST,
+            "Choose a new password different from your current password",
+        ),
+        (
+            "current_password=temporary+admin+recovery&password=a+new+admin+password&confirm_password=different+new+password",
+            StatusCode::BAD_REQUEST,
+            "Enter the same new password in both new password fields",
+        ),
+        (
+            "current_password=incorrect+old+password&password=a+new+admin+password&confirm_password=a+new+admin+password",
+            StatusCode::UNAUTHORIZED,
+            "The current password could not be verified",
+        ),
+    ] {
+        let page = expect(
+            web(
+                &app,
+                Method::POST,
+                "/settings/password",
+                Some(&cookie),
+                Some(ORIGIN),
+                form,
+                PEER,
+            )
+            .await,
+            status,
+        )
+        .await;
+        let page = String::from_utf8_lossy(&page);
+        assert!(page.contains("Change your password"));
+        assert!(page.contains("Confirm new password"));
+        assert!(page.contains(message));
+        assert!(!page.contains(RECOVERY));
+        assert!(!page.contains(ADMIN.1));
+    }
+    let form = "current_password=temporary+admin+recovery&password=a+new+admin+password&confirm_password=a+new+admin+password";
     let response = web(
         &app,
         Method::POST,
