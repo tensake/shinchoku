@@ -23,9 +23,10 @@ DATABASE_URL=postgres://shinchoku:local-dev-password@127.0.0.1:5432/shinchoku
 
 Run `cargo run --locked` from the repository root. An exported `DATABASE_URL` takes precedence over `.env`. Wait for the server to say it is listening, then open [Shinchoku](http://localhost:1040). On first startup, the server applies migrations and prints a randomly generated temporary password for `admin` to standard error. Sign in, replace the temporary password, then open **Administration** to provision learners.
 
-- [Operator guide](docs/guide.md)
+- [Usage guide](docs/guide.md)
+- [Server setup](docs/server.md)
 - [REST API and integration guide](docs/api.md)
-- Both guides are available at [`/docs`](http://localhost:1040/docs) on the running server.
+- All guides are available at [`/docs`](http://localhost:1040/docs) on the running server.
 
 ## Test
 
@@ -38,3 +39,5 @@ DATABASE_URL='postgres://shinchoku:local-dev-password@127.0.0.1:5432/shinchoku' 
 The ignored HTTP tests require a disposable PostgreSQL instance with permission to create and drop test databases.
 
 The interface uses [Lucide](https://lucide.dev/) icons under the terms in [assets/LUCIDE-LICENSE](assets/LUCIDE-LICENSE).
+
+The Japanese wordmark uses a two-glyph subset of Zen Old Mincho Bold. See [assets/ZEN-OLD-MINCHO-LICENSE](assets/ZEN-OLD-MINCHO-LICENSE).

@@ -95,27 +95,115 @@ pub async fn metric(db: &PgPool, user: Uuid, key: &str) -> Result<Metric> {
         .ok_or_else(Error::missing)
 }
 
-pub async fn create_metric(db: &PgPool, user: Uuid, data: NewMetric) -> Result<Metric> {
-    if !valid_key(&data.key)
-        || data.label.trim().is_empty()
-        || data.label.chars().count() > 80
-        || data.label.chars().any(char::is_control)
+fn validate_metric_label(label: &str) -> Result<()> {
+    if label.trim().is_empty() || label.chars().count() > 80 || label.chars().any(char::is_control)
     {
-        return Err(Error::bad(
-            "Use a snake_case key of up to 64 characters and a label of 1 to 80 characters",
+        return Err(Error::bad("Use a label of 1 to 80 characters"));
+    }
+    Ok(())
+}
+
+// Metric registration, ingestion and removal must agree on the state of each key.
+async fn lock_metric(conn: &mut PgConnection, user: Uuid, key: &str) -> Result<()> {
+    if !valid_key(key) {
+        return Err(Error::bad("Use a snake_case key of up to 64 characters"));
+    }
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1, 1040))")
+        .bind(format!("{user}:{key}"))
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+async fn register_metric(
+    conn: &mut PgConnection,
+    user: Uuid,
+    key: &str,
+    label: &str,
+    unit: Option<Unit>,
+) -> Result<Metric> {
+    validate_metric_label(label)?;
+    let removed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM removed_custom_metrics WHERE user_id = $1 AND key = $2)",
+    )
+    .bind(user)
+    .bind(key)
+    .fetch_one(&mut *conn)
+    .await?;
+    if removed {
+        return Err(Error::forbidden(
+            "This custom metric was removed in Settings / Data",
         ));
     }
+    let unit =
+        unit.ok_or_else(|| Error::bad("Supply metric_unit when logging a new custom metric"))?;
     sqlx::query_as(
         "INSERT INTO metrics (user_id, key, label, unit, kind) VALUES ($1,$2,$3,$4,'custom')
          ON CONFLICT (user_id, key) DO NOTHING RETURNING key, label, unit, kind",
     )
     .bind(user)
-    .bind(data.key)
-    .bind(data.label.trim())
-    .bind(data.unit.as_str())
-    .fetch_optional(db)
+    .bind(key)
+    .bind(label.trim())
+    .bind(unit.as_str())
+    .fetch_optional(conn)
     .await?
     .ok_or_else(|| Error::conflict("A metric with that key already exists"))
+}
+
+pub async fn create_metric(db: &PgPool, user: Uuid, data: NewMetric) -> Result<Metric> {
+    let mut tx = db.begin().await?;
+    lock_metric(&mut tx, user, &data.key).await?;
+    let metric = register_metric(&mut tx, user, &data.key, &data.label, Some(data.unit)).await?;
+    tx.commit().await?;
+    Ok(metric)
+}
+
+pub async fn remove_metric(db: &PgPool, user: Uuid, key: &str) -> Result<()> {
+    let mut tx = db.begin().await?;
+    lock_metric(&mut tx, user, key).await?;
+    if STANDARD.iter().any(|(standard, _, _)| *standard == key) {
+        return Err(Error::forbidden("Built-in metrics cannot be removed"));
+    }
+    let deleted =
+        sqlx::query("DELETE FROM metrics WHERE user_id = $1 AND key = $2 AND kind = 'custom'")
+            .bind(user)
+            .bind(key)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected();
+    if deleted == 0 {
+        return Err(Error::missing());
+    }
+    sqlx::query("INSERT INTO removed_custom_metrics (user_id, key) VALUES ($1, $2)")
+        .bind(user)
+        .bind(key)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn allow_metric(db: &PgPool, user: Uuid, key: &str) -> Result<()> {
+    let mut tx = db.begin().await?;
+    lock_metric(&mut tx, user, key).await?;
+    sqlx::query("DELETE FROM removed_custom_metrics WHERE user_id = $1 AND key = $2")
+        .bind(user)
+        .bind(key)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+pub async fn removed_metrics(conn: &mut PgConnection, user: Uuid) -> Result<Vec<String>> {
+    Ok(
+        sqlx::query_scalar(
+            "SELECT key FROM removed_custom_metrics WHERE user_id = $1 ORDER BY key",
+        )
+        .bind(user)
+        .fetch_all(conn)
+        .await?,
+    )
 }
 
 fn valid_key(key: &str) -> bool {
@@ -149,13 +237,17 @@ pub fn language(value: &str) -> Result<String> {
     Ok(value.to_ascii_lowercase())
 }
 
-fn validate_amount(amount: Decimal, unit: &str) -> Result<()> {
+fn validate_amount(amount: Decimal, unit: &str, checkpoint: bool) -> Result<()> {
     if unit == "percentage" {
         if !(Decimal::ZERO..=Decimal::ONE_HUNDRED).contains(&amount) {
             return Err(Error::bad("Percentage amounts must be between 0 and 100"));
         }
-    } else if amount <= Decimal::ZERO || amount > MAX_AMOUNT {
-        return Err(Error::bad("Amount must be positive and at most 1000000000"));
+    } else if amount < Decimal::ZERO || (!checkpoint && amount.is_zero()) || amount > MAX_AMOUNT {
+        return Err(Error::bad(if checkpoint {
+            "Checkpoint amounts must be between 0 and 1000000000"
+        } else {
+            "Amount must be positive and at most 1000000000"
+        }));
     }
     if amount.normalize().scale() > 6 {
         return Err(Error::bad("Amount must have at most six decimal places"));
@@ -164,6 +256,11 @@ fn validate_amount(amount: Decimal, unit: &str) -> Result<()> {
         return Err(Error::bad("Count amounts must be whole numbers"));
     }
     Ok(())
+}
+
+pub fn is_checkpoint(source: &str, metadata: &Value) -> bool {
+    metadata["checkpoint"].as_bool() == Some(true)
+        || (source == "manual" && metadata["baseline"].as_bool() == Some(true))
 }
 
 fn validate_metadata(metadata: &Value) -> Result<()> {
@@ -215,6 +312,8 @@ pub struct Event {
 #[serde(deny_unknown_fields)]
 pub struct NewEvent {
     pub metric: String,
+    pub metric_unit: Option<Unit>,
+    pub metric_label: Option<String>,
     pub amount: Decimal,
     pub source: String,
     pub language: Option<String>,
@@ -249,12 +348,45 @@ pub async fn add_event(
         ));
     }
     validate_metadata(&data.metadata)?;
-    let metric = metric(db, user, &data.metric).await?;
-    validate_amount(data.amount, &metric.unit)?;
     let language = language(data.language.as_deref().unwrap_or(default_language))?;
     let occurred_at = data.occurred_at.map(validate_timestamp).transpose()?;
-
     let mut tx = db.begin().await?;
+    lock_metric(&mut tx, user, &data.metric).await?;
+    let existing = sqlx::query_as::<_, Metric>(
+        "SELECT key, label, unit, kind FROM metrics WHERE user_id = $1 AND key = $2",
+    )
+    .bind(user)
+    .bind(&data.metric)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let metric = match existing {
+        Some(metric) => {
+            if data
+                .metric_unit
+                .is_some_and(|unit| unit.as_str() != metric.unit)
+            {
+                return Err(Error::conflict(
+                    "The supplied unit differs from the registered metric unit",
+                ));
+            }
+            metric
+        }
+        None => {
+            let derived_label;
+            let label = if let Some(label) = data.metric_label.as_deref() {
+                label
+            } else {
+                derived_label = data.metric.replace('_', " ");
+                &derived_label
+            };
+            register_metric(&mut tx, user, &data.metric, label, data.metric_unit).await?
+        }
+    };
+    validate_amount(
+        data.amount,
+        &metric.unit,
+        is_checkpoint(&data.source, &data.metadata),
+    )?;
     let inserted = sqlx::query_as::<_, Event>(
         "INSERT INTO events (id,user_id,metric,amount,source,language,occurred_at,external_id,metadata)
          VALUES ($1,$2,$3,$4,$5,$6,coalesce($7,now()),$8,$9)
@@ -295,6 +427,9 @@ pub struct EventUpdate {
 
 pub async fn update_event(db: &PgPool, user: Uuid, id: Uuid, data: EventUpdate) -> Result<Event> {
     let mut tx = db.begin().await?;
+    if let Some(key) = &data.metric {
+        lock_metric(&mut tx, user, key).await?;
+    }
     let old = sqlx::query_as::<_, Event>(
         "SELECT * FROM events WHERE user_id = $1 AND id = $2 FOR UPDATE",
     )
@@ -315,9 +450,9 @@ pub async fn update_event(db: &PgPool, user: Uuid, id: Uuid, data: EventUpdate) 
             .await?
             .ok_or_else(Error::missing)?;
     let amount = data.amount.unwrap_or(old.amount);
-    validate_amount(amount, &unit)?;
     let metadata = data.metadata.unwrap_or(old.metadata);
     validate_metadata(&metadata)?;
+    validate_amount(amount, &unit, is_checkpoint(&old.source, &metadata))?;
     let at = validate_timestamp(data.occurred_at.unwrap_or(old.occurred_at))?;
     let language = language(data.language.as_deref().unwrap_or(&old.language))?;
     let result = sqlx::query_as(
@@ -434,19 +569,38 @@ pub struct Page {
 pub async fn list_events(
     db: &PgPool,
     user: Uuid,
+    filter: Filter,
+    pagination: Pagination,
+) -> Result<Page> {
+    search_events(db, user, filter, pagination, None).await
+}
+
+pub async fn search_events(
+    db: &PgPool,
+    user: Uuid,
     mut filter: Filter,
     pagination: Pagination,
+    search: Option<&str>,
 ) -> Result<Page> {
     let (max, offset) = pagination.bounds()?;
     filter.validate()?;
+    let search = search.map(str::trim).filter(|text| !text.is_empty());
+    if search.is_some_and(|text| text.chars().count() > 120 || text.contains('\0')) {
+        return Err(Error::bad("Use a search term up to 120 characters"));
+    }
     let mut logs = sqlx::query_as(
-        "SELECT * FROM events WHERE user_id = $1
-           AND ($2::text IS NULL OR metric = $2) AND ($3::text IS NULL OR source = $3)
-           AND ($4::text IS NULL OR language = $4)
-           AND ($5::timestamptz IS NULL OR occurred_at >= $5) AND ($6::timestamptz IS NULL OR occurred_at < $6)
-         ORDER BY occurred_at DESC, id DESC LIMIT $7 OFFSET $8"
+        "SELECT e.* FROM events e JOIN metrics m ON (m.user_id, m.key) = (e.user_id, e.metric)
+         WHERE e.user_id = $1
+           AND ($2::text IS NULL OR e.metric = $2) AND ($3::text IS NULL OR e.source = $3)
+           AND ($4::text IS NULL OR e.language = $4)
+           AND ($5::timestamptz IS NULL OR e.occurred_at >= $5) AND ($6::timestamptz IS NULL OR e.occurred_at < $6)
+           AND ($9::text IS NULL OR strpos(lower(concat_ws(' ', m.label, e.metric, e.source, e.language,
+               e.id::text, e.external_id, e.amount::text, e.metadata->>'note')), lower($9)) > 0
+               OR (replace($9, ',', '') ~ '^[0-9]+([.][0-9]+)?$'
+                   AND strpos(e.amount::text, replace($9, ',', '')) > 0))
+         ORDER BY e.occurred_at DESC, e.id DESC LIMIT $7 OFFSET $8"
     ).bind(user).bind(&filter.metric).bind(&filter.source).bind(&filter.language).bind(filter.start())
-        .bind(filter.end()).bind(max + 1).bind(offset).fetch_all(db).await?;
+        .bind(filter.end()).bind(max + 1).bind(offset).bind(search).fetch_all(db).await?;
     let next_offset = (logs.len() > max as usize).then_some(offset + max);
     logs.truncate(max as usize);
     Ok(Page {
@@ -471,15 +625,20 @@ pub async fn totals(db: &PgPool, user: Uuid, mut filter: Filter) -> Result<Vec<T
     filter.validate()?;
     Ok(sqlx::query_as(
         "WITH filtered AS (
-           SELECT e.metric, e.amount, e.occurred_at, e.id, m.unit
+           SELECT e.metric, e.amount, e.occurred_at, e.id, e.language, m.unit,
+                  shinchoku_event_kind(e.source, e.metadata) AS kind
            FROM events e JOIN metrics m ON (m.user_id, m.key) = (e.user_id, e.metric)
            WHERE e.user_id = $1 AND ($2::text IS NULL OR e.metric = $2)
              AND ($3::text IS NULL OR e.source = $3) AND ($4::text IS NULL OR e.language = $4)
              AND ($5::timestamptz IS NULL OR e.occurred_at >= $5)
              AND ($6::timestamptz IS NULL OR e.occurred_at < $6)
+         ), language_totals AS (
+           SELECT metric, (shinchoku_total(amount, kind ORDER BY occurred_at, id)
+               FILTER (WHERE unit <> 'percentage'))[1] AS total, count(*) AS events
+           FROM filtered GROUP BY metric, language
          ), aggregates AS (
-           SELECT metric, sum(amount) FILTER (WHERE unit <> 'percentage') AS total, count(*) AS events
-           FROM filtered GROUP BY metric
+           SELECT metric, sum(total) AS total, sum(events)::bigint AS events
+           FROM language_totals GROUP BY metric
          ), snapshots AS (
            SELECT DISTINCT ON (metric) metric, amount FROM filtered WHERE unit = 'percentage'
            ORDER BY metric, occurred_at DESC, id DESC
@@ -499,12 +658,21 @@ pub struct Point {
     pub value: Option<Decimal>,
 }
 
+#[derive(Serialize, FromRow)]
+pub struct Checkpoint {
+    pub date: NaiveDate,
+    pub amount: Decimal,
+    pub language: String,
+}
+
 #[derive(Serialize)]
 pub struct Series {
     pub metric: Metric,
     pub from: NaiveDate,
     pub to: NaiveDate,
     pub points: Vec<Point>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub checkpoints: Vec<Checkpoint>,
 }
 
 pub fn day_range(
@@ -525,7 +693,19 @@ pub fn day_range(
     Ok((from, to))
 }
 
-pub async fn series(db: &PgPool, user: Uuid, mut filter: Filter) -> Result<Series> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum SeriesMode {
+    Daily,
+    Change,
+    Running,
+}
+
+pub async fn series(
+    db: &PgPool,
+    user: Uuid,
+    mut filter: Filter,
+    mode: SeriesMode,
+) -> Result<Series> {
     filter.validate()?;
     let key = filter
         .metric
@@ -533,46 +713,144 @@ pub async fn series(db: &PgPool, user: Uuid, mut filter: Filter) -> Result<Serie
         .ok_or_else(|| Error::bad("A metric is required"))?;
     let metric = metric(db, user, key).await?;
     let (from, to) = day_range(filter.from, filter.to, Utc::now().date_naive())?;
-    let sql = if metric.unit == "percentage" {
+    let percentage = metric.unit == "percentage";
+    let mut tx = db.begin().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
+        .execute(&mut *tx)
+        .await?;
+    let mut previous = if percentage && mode != SeriesMode::Daily {
+        sqlx::query_scalar::<_, Decimal>(
+            "SELECT amount FROM events WHERE user_id = $1 AND metric = $2 AND occurred_at < $3
+             AND ($4::text IS NULL OR source = $4) AND ($5::text IS NULL OR language = $5)
+             ORDER BY occurred_at DESC, id DESC LIMIT 1",
+        )
+        .bind(user)
+        .bind(key)
+        .bind(midnight(from))
+        .bind(&filter.source)
+        .bind(&filter.language)
+        .fetch_optional(&mut *tx)
+        .await?
+    } else {
+        None
+    };
+    let sql = if percentage {
         "SELECT DISTINCT ON (date) (occurred_at AT TIME ZONE 'UTC')::date AS date, amount AS value
          FROM events WHERE user_id = $1 AND metric = $2 AND occurred_at >= $3 AND occurred_at < $4
          AND ($5::text IS NULL OR source = $5) AND ($6::text IS NULL OR language = $6)
          ORDER BY date, occurred_at DESC, id DESC"
+    } else if mode == SeriesMode::Running {
+        RUNNING_COUNTS_SQL
+    } else if mode == SeriesMode::Change {
+        DAILY_CHANGES_SQL
     } else {
         "SELECT (occurred_at AT TIME ZONE 'UTC')::date AS date, sum(amount) AS value FROM events
          WHERE user_id = $1 AND metric = $2 AND occurred_at >= $3 AND occurred_at < $4
          AND ($5::text IS NULL OR source = $5) AND ($6::text IS NULL OR language = $6)
+         AND shinchoku_event_kind(source, metadata) < 2
          GROUP BY date ORDER BY date"
     };
-    let rows = sqlx::query_as::<_, Point>(sql)
+    let query = sqlx::query_as::<_, Point>(sql)
         .bind(user)
         .bind(key)
         .bind(midnight(from))
         .bind(midnight(to))
         .bind(&filter.source)
-        .bind(&filter.language)
-        .fetch_all(db)
-        .await?;
-    let mut rows = rows.into_iter().peekable();
+        .bind(&filter.language);
+    let mut rows = query.fetch_all(&mut *tx).await?.into_iter().peekable();
+    let checkpoints = if mode == SeriesMode::Running && !percentage {
+        sqlx::query_as::<_, Checkpoint>(
+            "SELECT DISTINCT ON (date, language) (occurred_at AT TIME ZONE 'UTC')::date AS date, amount, language
+             FROM events WHERE user_id = $1 AND metric = $2 AND occurred_at >= $3 AND occurred_at < $4
+             AND ($5::text IS NULL OR source = $5) AND ($6::text IS NULL OR language = $6)
+             AND shinchoku_event_kind(source, metadata) = 2
+             ORDER BY date, language, occurred_at DESC, id DESC"
+        ).bind(user).bind(key).bind(midnight(from)).bind(midnight(to)).bind(&filter.source).bind(&filter.language)
+            .fetch_all(&mut *tx).await?
+    } else {
+        Vec::new()
+    };
+    tx.commit().await?;
+    if !percentage && mode == SeriesMode::Running {
+        previous = Some(
+            rows.next_if(|point| point.date < from)
+                .and_then(|point| point.value)
+                .unwrap_or_default(),
+        );
+    }
     let mut points = Vec::new();
     for date in from.iter_days().take((to - from).num_days() as usize) {
-        let point = if rows.peek().is_some_and(|point| point.date == date) {
-            rows.next().unwrap()
-        } else {
-            Point {
-                date,
-                value: (metric.unit != "percentage").then_some(Decimal::ZERO),
+        let observed = rows
+            .next_if(|point| point.date == date)
+            .and_then(|point| point.value);
+        let value = match (mode, percentage) {
+            (SeriesMode::Daily, true) => observed,
+            (SeriesMode::Daily | SeriesMode::Change, false) => Some(observed.unwrap_or_default()),
+            (SeriesMode::Running, _) => {
+                previous = observed.or(previous);
+                previous
             }
+            (SeriesMode::Change, true) => match observed {
+                Some(current) => previous.replace(current).map(|old| current - old),
+                None => previous.map(|_| Decimal::ZERO),
+            },
         };
-        points.push(point);
+        points.push(Point { date, value });
     }
     Ok(Series {
         metric,
         from,
         to,
         points,
+        checkpoints,
     })
 }
+
+macro_rules! counts_timeline {
+    ($projection:literal) => {
+        concat!("WITH running AS (
+       SELECT language, occurred_at, id, (occurred_at AT TIME ZONE 'UTC')::date AS date,
+              shinchoku_event_kind(source, metadata) AS kind,
+              shinchoku_total(amount, shinchoku_event_kind(source, metadata))
+                 OVER (PARTITION BY language ORDER BY occurred_at, id ROWS UNBOUNDED PRECEDING) AS state
+       FROM events WHERE user_id = $1 AND metric = $2 AND occurred_at < $4
+       AND ($5::text IS NULL OR source = $5) AND ($6::text IS NULL OR language = $6)
+     )", $projection)
+    };
+}
+
+// An opening bucket captures history before the range. Each language keeps
+// its own running total, even when several languages are combined.
+const RUNNING_COUNTS_SQL: &str = counts_timeline!(
+    ", bucketed AS (
+       SELECT language, occurred_at, id, state[1] AS value,
+              greatest(date, ($3::timestamptz AT TIME ZONE 'UTC')::date - 1) AS date
+       FROM running
+     ), bucket_ends AS (
+       SELECT DISTINCT ON (language, date) language, date, value
+       FROM bucketed ORDER BY language, date, occurred_at DESC, id DESC
+     ), changes AS (
+       SELECT date, value - lag(value, 1, 0::numeric) OVER (PARTITION BY language ORDER BY date) AS delta
+       FROM bucket_ends
+     )
+     SELECT date, sum(sum(delta)) OVER (ORDER BY date) AS value
+     FROM changes GROUP BY date ORDER BY date"
+);
+
+// A standalone opening import has no checkpoint to compare against. Once a
+// checkpoint exists, count only the increase actually made by later imports.
+const DAILY_CHANGES_SQL: &str = counts_timeline!(
+    ", changes AS (
+       SELECT date, kind,
+              state[1] - lag(state[1], 1, 0::numeric) OVER timeline AS delta,
+              lag(state[2], 1, 0::numeric) OVER timeline AS checkpoint_seen
+       FROM running
+       WINDOW timeline AS (PARTITION BY language ORDER BY occurred_at, id)
+     )
+     SELECT date, sum(delta) AS value FROM changes
+     WHERE date >= ($3::timestamptz AT TIME ZONE 'UTC')::date AND (kind <> 1 OR checkpoint_seen = 1)
+     GROUP BY date ORDER BY date"
+);
 
 #[cfg(test)]
 mod tests {
@@ -581,12 +859,12 @@ mod tests {
     #[test]
     fn amounts_follow_the_metric_unit() {
         let fractional = Decimal::new(250, 2);
-        assert!(validate_amount(fractional, "count").is_err());
-        assert!(validate_amount(fractional, "hours").is_ok());
-        assert!(validate_amount(Decimal::ZERO, "percentage").is_ok());
-        assert!(validate_amount(Decimal::ZERO, "hours").is_err());
-        assert!(validate_amount(Decimal::new(101, 0), "percentage").is_err());
-        assert!(validate_amount(Decimal::new(1, 7), "hours").is_err());
+        assert!(validate_amount(fractional, "count", false).is_err());
+        assert!(validate_amount(fractional, "hours", false).is_ok());
+        assert!(validate_amount(Decimal::ZERO, "percentage", false).is_ok());
+        assert!(validate_amount(Decimal::ZERO, "hours", false).is_err());
+        assert!(validate_amount(Decimal::new(101, 0), "percentage", false).is_err());
+        assert!(validate_amount(Decimal::new(1, 7), "hours", false).is_err());
     }
 
     #[test]

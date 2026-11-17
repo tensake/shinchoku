@@ -1,3 +1,5 @@
+use chrono::{Days, Utc};
+
 use axum::{
     Form,
     extract::{Path, Query, State},
@@ -8,8 +10,8 @@ use serde::Deserialize;
 use uuid::Uuid;
 
 use super::{
-    UiResult,
-    components::{amount, chart, event_table, heading, icon, shell, totals_table},
+    UiResult, charts,
+    components::{amount, event_table, heading, icon, shell, totals_table},
     guard,
 };
 use crate::{
@@ -17,7 +19,7 @@ use crate::{
     api::NewUser,
     auth::{self, Web},
     error::Error,
-    learning::{self, Filter, NewMetric, Pagination, Total},
+    learning::{self, Filter, Pagination, SeriesMode, Total},
     progress,
 };
 
@@ -40,15 +42,17 @@ pub async fn dashboard(
         language: Some(user.language.clone()),
         ..Filter::default()
     };
-    let key = query.metric.unwrap_or_else(|| "vocabulary".into());
+    let metrics = learning::metrics(&app.db, user.id).await?;
+    let key = chart_metric(&metrics, query.metric.as_deref());
     let totals = learning::totals(&app.db, user.id, language_filter());
     let series = learning::series(
         &app.db,
         user.id,
         Filter {
-            metric: Some(key.clone()),
+            metric: Some(key.to_owned()),
             ..language_filter()
         },
+        SeriesMode::Change,
     );
     let page = learning::list_events(
         &app.db,
@@ -79,13 +83,16 @@ pub async fn dashboard(
         })
         .map(|(total, symbol)| stat_card(total, symbol))
         .collect_view();
-    let metric_options = totals.iter().map(|total| {
-        view! { <option value=total.key.clone() selected=key == total.key>{total.label.clone()}</option> }
-    }).collect_view();
+    let metric_options = metric_options(&metrics, Some(key));
+    let activity_label = if series.metric.unit == "percentage" {
+        "Last 7 days in UTC, change in percentage points"
+    } else {
+        "Last 7 days in UTC, net change"
+    };
     let hint = if page.logs.is_empty() {
         Some(
             view! { <div class="empty"><p>"Connect a learning source to start recording activity."</p>
-            <a class="button" href="/docs">{icon("book-open")}"Read the API guide"</a></div> },
+            <a class="button" href="/docs/api">{icon("book-open")}"Read the API guide"</a></div> },
         )
     } else {
         None
@@ -111,13 +118,13 @@ pub async fn dashboard(
         <div class="insights">
             <section class="panel chart-card">
                 <div class="section-heading">
-                    <div><h2>"Daily activity"</h2><p>"Last 7 days in UTC"</p></div>
-                    <form class="chart-filter" method="get" action="/">
-                        <label><span class="visually-hidden">"Metric"</span><select name="metric">{metric_options}</select></label>
-                        <button class="button" type="submit">"Apply"</button>
+                    <div><h2>"Daily activity"</h2><p>{activity_label}</p></div>
+                    <form class="chart-filter" method="get" action="/" data-auto-submit="">
+                        <label><span class="visually-hidden">"Daily activity metric"</span><select name="metric">{metric_options}</select></label>
+                        <noscript><button class="button" type="submit">"Update chart"</button></noscript>
                     </form>
                 </div>
-                {chart(series.points, &series.metric.unit)}
+                {charts::activity(series)}
             </section>
             {progress_card}
         </div>
@@ -138,8 +145,25 @@ fn stat_card(total: &Total, symbol: &'static str) -> impl IntoView {
     }
 }
 
+fn chart_metric<'a>(metrics: &'a [learning::Metric], selected: Option<&str>) -> &'a str {
+    metrics
+        .iter()
+        .find(|metric| Some(metric.key.as_str()) == selected)
+        .map_or("vocabulary", |metric| metric.key.as_str())
+}
+
+fn metric_options(metrics: &[learning::Metric], selected: Option<&str>) -> impl IntoView + use<> {
+    metrics.iter().map(|metric| view! {
+        <option selected=selected == Some(metric.key.as_str()) value=metric.key.clone()>{metric.label.clone()}</option>
+    }).collect_view()
+}
+
+const HISTORY_RANGES: [u64; 5] = [7, 30, 90, 180, 365];
+
 #[derive(Deserialize)]
 pub struct OverviewQuery {
+    chart_metric: Option<String>,
+    days: Option<u64>,
     metric: Option<String>,
     source: Option<String>,
     language: Option<String>,
@@ -177,6 +201,7 @@ impl OverviewQuery {
     fn link(&self, offset: i64) -> String {
         // Called after filter validation. Values contain only URL-safe characters.
         [
+            ("chart_metric", self.chart_metric.as_deref()),
             ("metric", self.metric.as_deref()),
             ("source", self.source.as_deref()),
             ("language", self.language.as_deref()),
@@ -185,14 +210,17 @@ impl OverviewQuery {
         ]
         .into_iter()
         .filter_map(|(key, value)| Some(format!("&{key}={}", value?)))
-        .fold(format!("/data?offset={offset}"), |url, pair| url + &pair)
+        .fold(
+            format!("/data?offset={offset}&days={}", self.days.unwrap_or(90)),
+            |url, pair| url + &pair,
+        )
     }
 }
 
 pub async fn overview(
     State(app): State<App>,
     Web(identity): Web,
-    Query(query): Query<OverviewQuery>,
+    Query(mut query): Query<OverviewQuery>,
 ) -> UiResult<Response> {
     let identity = match guard(identity, false) {
         Ok(identity) => identity,
@@ -211,18 +239,68 @@ pub async fn overview(
     );
     let metrics = learning::metrics(&app.db, user.id);
     let (totals, logs, metrics) = tokio::try_join!(totals, logs, metrics)?;
-    let metric_options = metrics.into_iter().map(|metric| view! {
-        <option selected=query.metric.as_deref() == Some(&metric.key) value=metric.key>{metric.label}</option>
-    }).collect_view();
+    let key = chart_metric(&metrics, query.chart_metric.as_deref());
+    let days = query
+        .days
+        .filter(|days| HISTORY_RANGES.contains(days))
+        .unwrap_or(90);
+    let to = Utc::now()
+        .date_naive()
+        .succ_opt()
+        .expect("today is representable");
+    let series = learning::series(
+        &app.db,
+        user.id,
+        Filter {
+            metric: Some(key.to_owned()),
+            language: Some(user.language.clone()),
+            from: to.checked_sub_days(Days::new(days)),
+            to: Some(to),
+            ..Filter::default()
+        },
+        SeriesMode::Running,
+    )
+    .await?;
+    query.chart_metric = Some(key.to_owned());
+    query.days = Some(days);
+    let history_metrics = metric_options(&metrics, Some(key));
+    let event_metrics = metric_options(&metrics, query.metric.as_deref());
+    let ranges = HISTORY_RANGES
+        .into_iter()
+        .map(|range| {
+            view! {
+                <option value=range selected=range == days>{format!("{range} days")}</option>
+            }
+        })
+        .collect_view();
+    let history_label = format!("{} for {} (UTC)", series.metric.label, user.language);
     let offset = logs.offset;
     let previous = (offset > 0).then(|| query.link((offset - logs.max).max(0)));
     let next = logs.next_offset.map(|next| query.link(next));
     let listing = event_table(logs.logs, &totals);
     let body = view! {
         {heading("Learning data", "Browse your metrics and the events that contribute to them.")}
+        <section class="panel chart-card">
+            <div class="section-heading">
+                <div><h2>"Progress over time"</h2><p>{history_label}</p></div>
+                <form class="chart-filter" method="get" action="/data" data-auto-submit="">
+                    <label><span class="visually-hidden">"Progress metric"</span><select name="chart_metric">{history_metrics}</select></label>
+                    <label><span class="visually-hidden">"Progress range"</span><select name="days">{ranges}</select></label>
+                    <input type="hidden" name="metric" value=query.metric.clone().unwrap_or_default() />
+                    <input type="hidden" name="source" value=query.source.clone().unwrap_or_default() />
+                    <input type="hidden" name="language" value=query.language.clone().unwrap_or_default() />
+                    <input type="hidden" name="from" value=query.from.clone().unwrap_or_default() />
+                    <input type="hidden" name="to" value=query.to.clone().unwrap_or_default() />
+                    <noscript><button class="button" type="submit">"Update chart"</button></noscript>
+                </form>
+            </div>
+            {charts::history(series)}
+        </section>
         <section class="panel padded">
             <form class="filter-grid" method="get" action="/data">
-                <label>"Metric"<select name="metric"><option value="">"All metrics"</option>{metric_options}</select></label>
+                <input type="hidden" name="chart_metric" value=key.to_owned() />
+                <input type="hidden" name="days" value=days />
+                <label>"Metric"<select name="metric"><option value="">"All metrics"</option>{event_metrics}</select></label>
                 <label>"Source"<input name="source" placeholder="anki" value=query.source.unwrap_or_default() maxlength="64" /></label>
                 <label>"Language"<input name="language" placeholder="ja" value=query.language.unwrap_or_default() maxlength="35" /></label>
                 <label>"From (UTC)"<input type="date" name="from" value=query.from.unwrap_or_default() /></label>
@@ -244,30 +322,8 @@ pub async fn overview(
                 </nav>
             })}
         </section>
-        <section class="panel">
-            <div class="section-heading"><div><h2>"Create a custom metric"</h2><p>"Use the key when sending events from a learning source."</p></div></div>
-            <form class="padded filter-grid" method="post" action="/data/metrics">
-                <label>"Key"<input name="key" placeholder="lessons_completed" pattern="[a-z][a-z0-9_]{0,63}" required /></label>
-                <label>"Label"<input name="label" placeholder="Lessons completed" maxlength="80" required /></label>
-                <label>"Unit"<select name="unit"><option value="count">"Count"</option><option value="hours">"Hours"</option><option value="percentage">"Percentage"</option></select></label>
-                <button class="button primary" type="submit">{icon("plus")}"Create metric"</button>
-            </form>
-        </section>
     };
     Ok(shell(&user, "data", "Learning data", body).into_response())
-}
-
-pub async fn new_metric(
-    State(app): State<App>,
-    Web(identity): Web,
-    Form(data): Form<NewMetric>,
-) -> UiResult<Response> {
-    let identity = match guard(identity, false) {
-        Ok(identity) => identity,
-        Err(redirect) => return Ok(redirect.into_response()),
-    };
-    learning::create_metric(&app.db, identity.user.id, data).await?;
-    Ok(Redirect::to("/data").into_response())
 }
 
 pub async fn admin(

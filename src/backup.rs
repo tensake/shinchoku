@@ -185,7 +185,9 @@ async fn export_rows(app: &App, user: Uuid, sender: &mpsc::Sender<ZipItem>) -> R
     .await?;
     write_json(sender, "account.json", &profile).await?;
     write_json(sender, "settings.json", &Settings::from(&profile)).await?;
+    let removed = learning::removed_metrics(&mut tx, user).await?;
     write_json(sender, "metrics.json", &metrics).await?;
+    write_json(sender, "removed-metrics.json", &removed).await?;
     write_json(sender, "sessions.json", &sessions).await?;
     send(sender, ZipItem::Start("events.ndjson")).await?;
     let mut cursor: Option<(DateTime<Utc>, Uuid)> = None;

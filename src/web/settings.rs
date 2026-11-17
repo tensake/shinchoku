@@ -2,17 +2,21 @@ use std::net::SocketAddr;
 
 use axum::{
     Form,
-    extract::{ConnectInfo, Multipart, OriginalUri, Query, State},
+    extract::{ConnectInfo, Multipart, OriginalUri, Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
 use leptos::prelude::*;
 use serde::Deserialize;
+use uuid::Uuid;
 
 use super::{
     UiResult,
     components::{frame, heading, icon, shell},
-    guard, with_cookie,
+    entries::{self, EntryFilters},
+    guard,
+    manual::{self, ManualEntry},
+    with_cookie,
 };
 use crate::{
     App,
@@ -20,6 +24,7 @@ use crate::{
     auth::{self, Identity, Profile, Web},
     backup::{self, Settings, THEMES},
     error::Error,
+    learning::{self, Metric},
     progress,
 };
 
@@ -28,12 +33,15 @@ const TABS: &[(&str, &str)] = &[
     ("appearance", "Appearance"),
     ("sharing", "Public sharing"),
     ("password", "Password"),
+    ("data", "Data"),
     ("backup", "Backup"),
 ];
 
 #[derive(Deserialize)]
 pub struct Notice {
     saved: Option<bool>,
+    entry_added: Option<bool>,
+    entry_deleted: Option<bool>,
 }
 
 pub async fn page(
@@ -80,7 +88,7 @@ fn render_page(
         };
         frame("Change password", &user.theme, body)
     } else {
-        settings_page(user, tab, saved, message)?
+        settings_page(user, tab, saved.then_some("Settings saved."), message, None)?
     };
     let mut response = (status, html).into_response();
     if let Some(error) = error {
@@ -92,8 +100,9 @@ fn render_page(
 fn settings_page(
     user: &Profile,
     tab: &str,
-    saved: bool,
+    saved: Option<&'static str>,
     message: Option<&str>,
+    data_content: Option<AnyView>,
 ) -> UiResult<axum::response::Html<String>> {
     let title = TABS
         .iter()
@@ -108,6 +117,7 @@ fn settings_page(
         "appearance" => appearance_form(user).into_any(),
         "sharing" => sharing_form(user).into_any(),
         "password" => password_form(user, false, message).into_any(),
+        "data" => data_content.ok_or_else(Error::missing)?,
         _ => backup_forms().into_any(),
     };
     let body = view! {
@@ -116,12 +126,183 @@ fn settings_page(
             <nav class="settings-tabs" aria-label="Settings">{tabs}</nav>
             <section class="panel padded settings-panel">
                 <h2>{title}</h2>
-                {saved.then(|| view! { <p class="notice" role="status">"Settings saved."</p> })}
+                {saved.map(|message| view! { <p class="notice" role="status">{message}</p> })}
                 {contents}
             </section>
         </div>
     };
     Ok(shell(user, "settings", "Settings", body))
+}
+
+pub async fn data(
+    State(app): State<App>,
+    Web(identity): Web,
+    Query(notice): Query<Notice>,
+    Query(filters): Query<EntryFilters>,
+) -> UiResult<Response> {
+    let identity = match guard(identity, false) {
+        Ok(identity) => identity,
+        Err(redirect) => return Ok(redirect.into_response()),
+    };
+    let user = identity.user;
+    let saved = if notice.entry_added.unwrap_or(false) {
+        Some("Learning entry added.")
+    } else {
+        notice.saved.unwrap_or(false).then_some("Settings saved.")
+    };
+    data_page(
+        &app,
+        &user,
+        ManualEntry::new(&user),
+        saved,
+        None,
+        filters,
+        notice.entry_deleted.unwrap_or(false),
+    )
+    .await
+}
+
+async fn data_page(
+    app: &App,
+    user: &Profile,
+    entry: ManualEntry,
+    saved: Option<&'static str>,
+    error: Option<Error>,
+    filters: EntryFilters,
+    deleted: bool,
+) -> UiResult<Response> {
+    let events = learning::search_events(
+        &app.db,
+        user.id,
+        filters.filter()?,
+        filters.pagination(),
+        filters.search(),
+    );
+    let metrics = learning::metrics(&app.db, user.id).await?;
+    let mut conn = app.db.acquire().await.map_err(Error::from)?;
+    let removed = learning::removed_metrics(&mut conn, user.id).await?;
+    let status = error.as_ref().map_or(StatusCode::OK, |error| error.status);
+    let form = manual::form(
+        &metrics,
+        entry,
+        error.as_ref().map(|error| error.message.as_str()),
+    );
+    drop(conn);
+    let events = events.await?;
+    let browser = entries::browser(&metrics, filters, events, deleted);
+    let content = view! { {form}{browser}{data_form(metrics, removed)} }.into_any();
+    let html = settings_page(user, "data", saved, None, Some(content))?;
+    Ok((status, html).into_response())
+}
+
+pub async fn add_entry(
+    State(app): State<App>,
+    Web(identity): Web,
+    Form(entry): Form<ManualEntry>,
+) -> UiResult<Response> {
+    let identity = match guard(identity, false) {
+        Ok(identity) => identity,
+        Err(redirect) => return Ok(redirect.into_response()),
+    };
+    let user = identity.user;
+    let result = match entry.event() {
+        Ok(event) => learning::add_event(&app.db, user.id, &user.language, event)
+            .await
+            .map(|_| ()),
+        Err(error) => Err(error),
+    };
+    match result {
+        Ok(()) => Ok(Redirect::to("/settings/data?entry_added=true").into_response()),
+        Err(error) if error.status.is_client_error() => {
+            data_page(
+                &app,
+                &user,
+                entry,
+                None,
+                Some(error),
+                EntryFilters::default(),
+                false,
+            )
+            .await
+        }
+        Err(error) => Err(error.into()),
+    }
+}
+
+pub async fn delete_entry(
+    State(app): State<App>,
+    Web(identity): Web,
+    Path(id): Path<Uuid>,
+    Query(filters): Query<EntryFilters>,
+) -> UiResult<Response> {
+    let identity = match guard(identity, false) {
+        Ok(identity) => identity,
+        Err(redirect) => return Ok(redirect.into_response()),
+    };
+    learning::delete_events(&app.db, identity.user.id, vec![id]).await?;
+    Ok(Redirect::to(&format!(
+        "{}#entries",
+        filters.link("/settings/data", filters.pagination().offset, true)
+    ))
+    .into_response())
+}
+
+fn data_form(metrics: Vec<Metric>, removed: Vec<String>) -> impl IntoView {
+    let active: Vec<_> = metrics
+        .into_iter()
+        .filter(|metric| metric.kind == "custom")
+        .collect();
+    let empty = active.is_empty();
+    let active_rows = active.into_iter().map(|metric| view! {
+        <li>
+            <div><b>{metric.label}</b><p class="muted"><code>{metric.key.clone()}</code>" ("{metric.unit}")"</p></div>
+            <details class="danger">
+                <summary>"Remove"</summary>
+                <p>"This permanently deletes the metric and its events. Sources cannot add the key back until you allow it."</p>
+                <form action=format!("/settings/data/{}/remove", metric.key) method="post">
+                    <button type="submit" class="button danger-button">"Remove metric and events"</button>
+                </form>
+            </details>
+        </li>
+    }).collect_view();
+    let has_removed = !removed.is_empty();
+    let removed_rows = removed
+        .into_iter()
+        .map(|key| {
+            view! {
+                <li>
+                    <code>{key.clone()}</code>
+                    <form action=format!("/settings/data/{key}/allow") method="post">
+                        <button type="submit" class="button">"Allow logging again"</button>
+                    </form>
+                </li>
+            }
+        })
+        .collect_view();
+    view! {
+        <p class="muted">"Sources create custom metrics when they first log an event for a new key."</p>
+        <h3>"Custom metrics"</h3>
+        {empty.then(|| view! { <p class="muted">"Your sources have yet to log any custom metrics."</p> })}
+        <ul class="metric-settings">{active_rows}</ul>
+        {has_removed.then(|| view! { <h3>"Removed metrics"</h3><ul class="metric-settings">{removed_rows}</ul> })}
+    }
+}
+
+pub async fn update_metric(
+    State(app): State<App>,
+    Web(identity): Web,
+    Path((key, action)): Path<(String, String)>,
+) -> UiResult<Response> {
+    let identity = match guard(identity, false) {
+        Ok(identity) => identity,
+        Err(redirect) => return Ok(redirect.into_response()),
+    };
+    match action.as_str() {
+        "remove" => learning::remove_metric(&app.db, identity.user.id, &key).await?,
+        "allow" => learning::allow_metric(&app.db, identity.user.id, &key).await?,
+        _ => return Err(Error::missing().into()),
+    }
+    Ok(Redirect::to("/settings/data?saved=true").into_response())
 }
 
 fn profile_form(user: &Profile) -> impl IntoView {

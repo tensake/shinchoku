@@ -4,7 +4,7 @@ use rust_decimal::Decimal;
 
 use crate::{
     auth::Profile,
-    learning::{Event, Point, Total},
+    learning::{Event, Total},
 };
 
 pub fn frame(title: &str, theme: &str, body: impl IntoView) -> Html<String> {
@@ -15,6 +15,7 @@ pub fn frame(title: &str, theme: &str, body: impl IntoView) -> Html<String> {
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
                 <title>{format!("{title} | Shinchoku")}</title>
                 <link rel="stylesheet" href="/assets/style.css" />
+                <script src="/assets/ui.js"></script>
             </head>
             <body>{body}</body>
         </html>
@@ -44,26 +45,34 @@ fn nav_link(
     }
 }
 
+pub fn wordmark() -> impl IntoView {
+    view! { <strong class="wordmark" lang="ja" aria-hidden="true">"進捗"</strong> }
+}
+
 pub fn shell(user: &Profile, page: &str, title: &str, content: impl IntoView) -> Html<String> {
     let body = view! {
         <a class="skip-link" href="#content">"Skip to content"</a>
         <aside class="sidebar" aria-label="Sidebar">
-            <a class="brand" href="/" aria-label="Shinchoku" title="Shinchoku">{icon("layers")}<span>"Shinchoku"</span></a>
+            <a class="brand" href="/" aria-label="Shinchoku" title="Shinchoku">{wordmark()}<span>"Shinchoku"</span></a>
             <nav class="nav" aria-label="Main navigation">
                 {nav_link("/", "layout-dashboard", "Dashboard", page == "dashboard")}
                 {nav_link("/data", "list", "Learning data", page == "data")}
                 {nav_link("/settings/profile", "settings", "Settings", page == "settings")}
                 {user.is_admin.then(|| nav_link("/admin", "users", "Administration", page == "admin"))}
-                {nav_link("/docs", "book-open", "Documentation", page == "docs")}
             </nav>
-            <form class="sign-out" method="post" action="/logout">
-                <button type="submit" aria-label="Sign out" title="Sign out">{icon("log-out")}<span>"Sign out"</span></button>
-            </form>
+            <div class="sidebar-footer">
+                <nav class="nav" aria-label="Help">
+                    {nav_link("/docs/usage", "book-open", "Documentation", page == "docs")}
+                </nav>
+                <form method="post" action="/logout">
+                    <button type="submit" aria-label="Sign out" title="Sign out">{icon("log-out")}<span>"Sign out"</span></button>
+                </form>
+                <small class="version">{concat!("v", env!("CARGO_PKG_VERSION"))}</small>
+            </div>
         </aside>
         <div class="workspace">
             <header class="topbar">
                 <span class="topbar-title">{title.to_owned()}</span>
-                <a href="/settings/profile">{user.display_name.clone()}</a>
             </header>
             <main class="content" id="content">{content}</main>
         </div>
@@ -138,63 +147,4 @@ pub fn event_table(events: Vec<Event>, totals: &[Total]) -> impl IntoView + use<
             <tbody>{rows}</tbody>
         </table></div>
     }.into_any()
-}
-
-pub fn chart(points: Vec<Point>, unit: &str) -> impl IntoView {
-    let ceiling = if unit == "percentage" {
-        Decimal::ONE_HUNDRED
-    } else {
-        points
-            .iter()
-            .filter_map(|p| p.value)
-            .max()
-            .unwrap_or_default()
-            .max(Decimal::ONE)
-    };
-    let width = 528;
-    let step = width / points.len().max(1) as i32;
-    let bar_width = (step / 2).min(44);
-    let bars = points
-        .iter()
-        .enumerate()
-        .map(|(i, point)| {
-            let x = 52 + i as i32 * step + step / 2;
-            let height = point.value.map_or(0, |value| {
-                (value * Decimal::from(126) / ceiling)
-                    .round()
-                    .to_string()
-                    .parse::<i32>()
-                    .unwrap_or(0)
-            });
-            let left = x - bar_width / 2;
-            let top = 146 - height;
-            let date = point.date.format("%d %b").to_string();
-            let label = format!("{date}: {}", amount(point.value, unit));
-            view! {
-                <g>
-                    <title>{label}</title>
-                    <rect class="chart-bar" x=left y=top width=bar_width height=height rx="3" />
-                    <text class="chart-label" x=x y="170" text-anchor="middle">{date}</text>
-                </g>
-            }
-        })
-        .collect_view();
-    let values = points
-        .iter()
-        .map(|point| {
-            let date = point.date.format("%d %b %Y").to_string();
-            view! { <tr><th scope="row">{date}</th><td>{amount(point.value, unit)}</td></tr> }
-        })
-        .collect_view();
-    view! {
-        <svg class="chart" viewBox="0 0 590 180" role="img" aria-label="Daily values. Exact values are listed below.">
-            <path class="chart-grid" d="M52 20H580 M52 62H580 M52 104H580 M52 146H580" />
-            <text class="chart-label" x="46" y="24" text-anchor="end">{amount(Some(ceiling), unit)}</text>
-            <text class="chart-label" x="46" y="150" text-anchor="end">"0"</text>
-            {bars}
-        </svg>
-        <details class="chart-values"><summary>"Daily values"</summary>
-            <table><thead><tr><th>"UTC date"</th><th>"Value"</th></tr></thead><tbody>{values}</tbody></table>
-        </details>
-    }
 }

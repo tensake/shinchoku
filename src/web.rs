@@ -1,5 +1,8 @@
+mod charts;
 mod components;
 mod data;
+mod entries;
+mod manual;
 mod settings;
 
 use std::net::SocketAddr;
@@ -21,18 +24,27 @@ use crate::{
     error::Error,
     learning::{self, Filter},
 };
-use components::{frame, heading, icon, totals_table};
+use components::{frame, heading, icon, totals_table, wordmark};
 
 pub fn routes() -> Router<App> {
     Router::new()
         .route("/", get(data::dashboard))
         .route("/data", get(data::overview))
-        .route("/data/metrics", post(data::new_metric))
         .route(
             "/settings",
             get(|| async { Redirect::to("/settings/profile") }),
         )
         .route("/settings/{tab}", get(settings::page))
+        .route("/settings/data", get(settings::data))
+        .route("/settings/data/entries", post(settings::add_entry))
+        .route(
+            "/settings/data/entries/{id}/delete",
+            post(settings::delete_entry),
+        )
+        .route(
+            "/settings/data/{key}/{action}",
+            post(settings::update_metric),
+        )
         .route(
             "/settings/profile",
             get(settings::page).post(settings::profile),
@@ -61,7 +73,26 @@ pub fn routes() -> Router<App> {
         .route("/share/{id}", get(shared))
         .route("/login", get(login).post(sign_in))
         .route("/logout", post(sign_out))
-        .route("/docs", get(docs))
+        .route("/docs", get(|| async { Redirect::to("/docs/usage") }))
+        .route("/docs/{page}", get(docs))
+        .route(
+            "/assets/shinchoku-mark.woff",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "font/woff")],
+                    include_bytes!("../assets/shinchoku-mark.woff").as_slice(),
+                )
+            }),
+        )
+        .route(
+            "/assets/ui.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../assets/ui.js"),
+                )
+            }),
+        )
         .route(
             "/assets/style.css",
             get(|| async {
@@ -133,7 +164,7 @@ fn login_page(message: Option<String>, changed: bool) -> Html<String> {
     let body = view! {
         <main class="login-shell">
             <section class="panel login-panel">
-                <div class="login-brand">{icon("layers")}"Shinchoku"</div>
+                <div class="login-brand">{wordmark()}<span>"Shinchoku"</span></div>
                 <h1>"Sign in"</h1>
                 {changed.then(|| view! { <p class="notice" role="status">"Password updated. Sign in with your new password."</p> })}
                 {message.map(|message| view! { <p class="notice error" role="alert">{message}</p> })}
@@ -233,22 +264,39 @@ async fn shared(State(app): State<App>, Path(id): Path<Uuid>) -> UiResult<Html<S
     Ok(frame(&title, &profile.theme, body))
 }
 
-async fn docs(Web(identity): Web) -> Html<String> {
+const DOCS: &[(&str, &str, &str)] = &[
+    ("usage", "Usage", include_str!("../docs/guide.md")),
+    ("api", "REST API", include_str!("../docs/api.md")),
+    ("server", "Server setup", include_str!("../docs/server.md")),
+];
+
+async fn docs(Web(identity): Web, Path(page): Path<String>) -> UiResult<Html<String>> {
+    let (_, title, source) = DOCS
+        .iter()
+        .find(|(key, _, _)| *key == page)
+        .ok_or_else(Error::missing)?;
     let mut contents = String::new();
-    for doc in [
-        include_str!("../docs/guide.md"),
-        include_str!("../docs/api.md"),
-    ] {
-        let parser = pulldown_cmark::Parser::new_ext(doc, pulldown_cmark::Options::ENABLE_TABLES);
-        pulldown_cmark::html::push_html(&mut contents, parser);
-    }
-    let contents = view! { <article class="panel prose" inner_html=contents></article> };
-    match identity.filter(|identity| identity.active().is_ok()) {
-        Some(identity) => components::shell(&identity.user, "docs", "Documentation", contents),
-        None => frame(
-            "Documentation",
-            "system",
-            view! { <main class="standalone">{contents}</main> },
-        ),
-    }
+    let parser = pulldown_cmark::Parser::new_ext(source, pulldown_cmark::Options::ENABLE_TABLES);
+    pulldown_cmark::html::push_html(&mut contents, parser);
+    let navigation = DOCS.iter().map(|(key, label, _)| view! {
+        <a href=format!("/docs/{key}") aria-current=(*key == page).then_some("page")>{*label}</a>
+    }).collect_view();
+    let contents = view! {
+        <div class="docs-layout">
+            <nav class="settings-tabs docs-nav" aria-label="Documentation pages">{navigation}</nav>
+            <article class="panel prose" inner_html=contents></article>
+        </div>
+    };
+    Ok(
+        match identity.filter(|identity| identity.active().is_ok()) {
+            Some(identity) => components::shell(&identity.user, "docs", "Documentation", contents),
+            None => frame(
+                title,
+                "system",
+                view! {
+                    <main class="standalone"><p class="docs-brand"><a href="/" aria-label="Shinchoku">{wordmark()}</a></p>{contents}</main>
+                },
+            ),
+        },
+    )
 }

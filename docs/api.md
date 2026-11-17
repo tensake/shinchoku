@@ -44,7 +44,13 @@ A settings object looks like `{"version":1,"display_name":"Learner","theme":"sys
 | `watch_time`, `read_time`, `listen_time`, `speak_time`, `write_time`, `study_time` | `hours` | Sum of positive decimal hours |
 | `grammar` | `percentage` | Latest snapshot, from 0 through 100 |
 
-`GET /metrics` lists definitions as objects with `key`, `label`, `unit`, and `kind`. To define a custom metric, send `POST /metrics` with `{"key":"lessons_completed","label":"Lessons completed","unit":"count"}`. The response is HTTP 201 with `kind: "custom"`. Keys begin with a lowercase ASCII letter and may contain lowercase letters, digits, and underscores, up to 64 characters. Keys are scoped to an account. Standard and custom metrics use the same units and aggregation rules.
+`GET /metrics` lists definitions with `key`, `label`, `unit`, and `kind`. To register a custom metric, include `metric_unit` in the first event and optionally supply `metric_label`. For example, send this to `POST /logs`:
+
+```json
+{"metric":"lessons_completed","metric_unit":"count","metric_label":"Lessons completed","amount":1,"source":"my-app"}
+```
+
+Keys begin with a lowercase ASCII letter and may contain lowercase letters, digits, and underscores, up to 64 characters. Keys are scoped to an account. After registration, the source can omit the unit. Sending a different unit returns 409. The existing `POST /metrics` endpoint also supports preregistration. If a user removes a custom metric in Settings / Data, subsequent writes for that key return 403 until the user allows it again.
 
 ### Events
 
@@ -63,11 +69,15 @@ Supply a stable `external_id` of 1 to 200 bytes for idempotent writes. The combi
 
 The event list defaults to `max=50&offset=0`. Allowed page sizes are 1 to 200. Events are ordered by occurrence time, newest first, with UUID as a tie-breaker. Filters are `metric`, `source`, `language`, `from` (inclusive UTC date), and `to` (exclusive UTC date). Send `YYYY-MM-DD` for dates.
 
+Set `metadata.baseline` to the JSON boolean `true` when importing an existing count or number of hours. With no absolute checkpoint, opening imports contribute to cumulative totals. After a checkpoint, later opening imports establish a minimum total at their date, so previously counted learning does not get added twice. Set `metadata.checkpoint` to `true` to set an absolute count or number of hours for that metric and language at the event timestamp. Later additions increase that total. The dashboard's Daily activity chart includes changes from checkpoints and the net increase from opening imports that follow a checkpoint. Opening imports without a checkpoint stay out of Daily activity. For percentage metrics, Daily activity compares the latest snapshot of each day with the most recent snapshot before that day.
+
 ### Totals and series
 
-`GET /metrics/totals` supports the same filters as the event list. It returns an array of metric definitions with `value` and matching event count `events`. Count and hours metrics with no matching events return 0. Empty percentage metrics return `null`. A percentage total selects the latest matching event by occurrence time and UUID. Filters for `language` and `source` can isolate independent learning activities.
+`GET /metrics/totals` supports the same filters as the event list. It returns an array of metric definitions with `value` and matching event count `events`. Count and hours totals apply checkpoints and additions in each matching language, then sum the language totals. Count and hours metrics with no matching events return 0. Empty percentage metrics return `null`. A percentage total selects the latest matching event by occurrence time and UUID. Filters for `language` and `source` can isolate independent learning activities.
 
-`GET /metrics/daily?metric=vocabulary&language=ja&from=2026-11-12&to=2026-11-19` returns `metric`, the date boundaries, and ordered `points` with `date` and `value`. Missing count and hours days yield 0. Missing percentage days yield `null`. Without dates the result covers the last seven UTC calendar days including today. The allowed span is 1 to 366 days.
+`GET /metrics/daily?metric=vocabulary&language=ja&from=2026-11-12&to=2026-11-19` returns `metric`, the date boundaries, and ordered `points` with `date` and `value`. The count and hours series includes additions and opening imports, and skips absolute checkpoints. Missing count and hours days yield 0. Missing percentage days yield `null`. Without dates the result covers the last seven UTC calendar days including today. The allowed span is 1 to 366 days.
+
+`GET /metrics/history` accepts the same parameters. Count and hours points are running totals with checkpoints applied, including events before `from`. When present, `checkpoints` lists the latest checkpoint for each date and language in the range, with its `date`, `amount`, and `language`. Percentage points carry the latest known snapshot forward and remain `null` until a snapshot exists.
 
 ### Japanese progress
 

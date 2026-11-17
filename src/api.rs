@@ -20,7 +20,7 @@ use crate::{
     auth::{self, Basic},
     backup::{self, Settings},
     error::{Error, Result},
-    learning::{self, EventUpdate, Filter, NewEvent, NewMetric, Pagination},
+    learning::{self, EventUpdate, Filter, NewEvent, NewMetric, Pagination, SeriesMode},
     progress,
 };
 
@@ -45,6 +45,7 @@ pub(crate) fn routes() -> Router<App> {
         .route("/metrics", get(metrics).post(create_metric))
         .route("/metrics/totals", get(totals))
         .route("/metrics/daily", get(daily))
+        .route("/metrics/history", get(history))
         .route("/progress/presets", get(presets))
         .route("/progress/japanese", get(japanese_progress))
         .route("/public/{id}", get(public_stats))
@@ -288,7 +289,24 @@ async fn daily(
 ) -> Result<impl IntoResponse> {
     identity.active()?;
     Ok(Json(
-        learning::series(&app.db, identity.user.id, params(query)?).await?,
+        learning::series(&app.db, identity.user.id, params(query)?, SeriesMode::Daily).await?,
+    ))
+}
+
+async fn history(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    query: Params<Filter>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    Ok(Json(
+        learning::series(
+            &app.db,
+            identity.user.id,
+            params(query)?,
+            SeriesMode::Running,
+        )
+        .await?,
     ))
 }
 

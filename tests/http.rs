@@ -833,3 +833,563 @@ async fn production_transport_requires_the_trusted_proxy(db: PgPool) {
     assert!(cookie.starts_with("__Host-shinchoku="));
     assert!(cookie.ends_with("; Secure"));
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn custom_metrics_and_chart_history(db: PgPool) {
+    let app = app(db).await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+
+    let custom = json!({"metric":"podcast_sessions","metric_unit":"count",
+        "metric_label":"Podcast sessions","amount":1,"source":"test-source"});
+    expect(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/logs",
+            Some(ADMIN),
+            Some(custom.clone()),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let bad =
+        json!({"metric":"bad_metric","metric_unit":"count","amount":1.5,"source":"test-source"});
+    expect(
+        api(&app, Method::POST, "/api/v1/logs", Some(ADMIN), Some(bad)).await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let mut conflicting = custom.clone();
+    conflicting["metric_unit"] = json!("hours");
+    expect(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/logs",
+            Some(ADMIN),
+            Some(conflicting),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let metrics = json_body(
+        api(&app, Method::GET, "/api/v1/metrics", Some(ADMIN), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(
+        metrics
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|metric| metric["key"] == "podcast_sessions"
+                && metric["kind"] == "custom"
+                && metric["label"] == "Podcast sessions")
+    );
+    assert!(
+        !metrics
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|metric| metric["key"] == "bad_metric")
+    );
+
+    let today = chrono::Utc::now().date_naive();
+    let yesterday = today.pred_opt().unwrap();
+    let earlier = yesterday.pred_opt().unwrap();
+    let before_window = today.checked_sub_days(chrono::Days::new(9)).unwrap();
+    for (metric, amount, day, baseline) in [
+        ("vocabulary", 100, before_window, false),
+        ("vocabulary", 2500, yesterday, true),
+        ("vocabulary", 5, today, false),
+        ("grammar", 40, before_window, false),
+        ("grammar", 55, earlier, false),
+        ("grammar", 50, today, false),
+    ] {
+        let data = json!({"metric":metric,"amount":amount,"source":"anki","language":"ja",
+            "occurred_at":format!("{day}T00:00:00Z"),"metadata":{"baseline":baseline}});
+        expect(
+            api(&app, Method::POST, "/api/v1/logs", Some(ADMIN), Some(data)).await,
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    let tomorrow = today.succ_opt().unwrap();
+    let history = format!("/api/v1/metrics/history?language=ja&from={earlier}&to={tomorrow}");
+    for (metric, expected) in [
+        ("vocabulary", vec![100.0, 2600.0, 2605.0]),
+        ("grammar", vec![55.0, 55.0, 50.0]),
+    ] {
+        let series = json_body(
+            api(
+                &app,
+                Method::GET,
+                &format!("{history}&metric={metric}"),
+                Some(ADMIN),
+                None,
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        let values: Vec<_> = series["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|point| point["value"].as_f64().unwrap())
+            .collect();
+        assert_eq!(values, expected);
+    }
+
+    let signed_in = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        "username=admin&password=a+new+admin+password",
+        PEER,
+    )
+    .await;
+    let cookie = signed_in.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let page = expect(
+        web(&app, Method::GET, "/", Some(cookie), None, "", PEER).await,
+        StatusCode::OK,
+    )
+    .await;
+    let page = String::from_utf8(page).unwrap();
+    assert!(page.contains(&format!("{}: 5", today.format("%d %b"))));
+    assert!(page.contains(&format!("{}: no activity", yesterday.format("%d %b"))));
+    assert_eq!(page.matches("class=\"chart-label chart-value\"").count(), 1);
+    let page = expect(
+        web(
+            &app,
+            Method::GET,
+            "/?metric=grammar",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let page = String::from_utf8(page).unwrap();
+    assert!(page.contains(&format!("{}: 15", earlier.format("%d %b"))));
+    assert!(page.contains(&format!("{}: -5", today.format("%d %b"))));
+
+    let page = expect(
+        web(
+            &app,
+            Method::GET,
+            "/settings/data",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(String::from_utf8_lossy(&page).contains("Podcast sessions"));
+    assert!(String::from_utf8_lossy(&page).contains("Add a learning entry"));
+    let manual_path = "/settings/data/entries";
+    for (metric, amount, baseline) in [
+        ("vocabulary", "3000", "&mode=checkpoint"),
+        ("watch_time", "2.5", ""),
+        ("grammar", "0", ""),
+        ("podcast_sessions", "4", ""),
+    ] {
+        let id = uuid::Uuid::new_v4();
+        let form = format!(
+            "request_id={id}&metric={metric}&amount={amount}&language=ja&occurred_at=2026-05-17T12%3A30&note=Past+learning{baseline}"
+        );
+        for _ in 0..2 {
+            let response = web(
+                &app,
+                Method::POST,
+                manual_path,
+                Some(cookie),
+                Some(ORIGIN),
+                &form,
+                PEER,
+            )
+            .await;
+            assert_eq!(
+                response.headers()[header::LOCATION],
+                "/settings/data?entry_added=true"
+            );
+        }
+    }
+    let manual = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/logs?source=manual",
+            Some(ADMIN),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let events = manual["logs"].as_array().unwrap();
+    assert_eq!(events.len(), 4);
+    assert!(
+        events
+            .iter()
+            .all(|event| event["occurred_at"] == "2026-05-17T12:30:00Z"
+                && event["metadata"]["note"] == "Past learning")
+    );
+    let vocabulary = events
+        .iter()
+        .find(|event| event["metric"] == "vocabulary")
+        .unwrap();
+    assert_eq!(vocabulary["amount"].as_f64(), Some(3000.0));
+    assert_eq!(vocabulary["metadata"]["checkpoint"], true);
+    let browser_path = "/settings/data?source=manual&metric=vocabulary&q=past+learning";
+    let browser = expect(
+        web(
+            &app,
+            Method::GET,
+            browser_path,
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let browser = String::from_utf8(browser).unwrap();
+    assert!(browser.contains("Browse entries") && browser.contains("Past learning"));
+    assert!(browser.contains("data-confirm-delete") && browser.contains("/assets/icons.svg#trash"));
+    let id = vocabulary["id"].as_str().unwrap();
+    assert!(browser.contains(&format!("/settings/data/entries/{id}/delete")));
+    let amount_results = expect(
+        web(
+            &app,
+            Method::GET,
+            "/settings/data?source=manual&q=3%2C000",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(
+        String::from_utf8_lossy(&amount_results)
+            .contains(&format!("/settings/data/entries/{id}/delete"))
+    );
+
+    let delete_url = format!(
+        "/settings/data/entries/{id}/delete?source=manual&metric=vocabulary&q=past+learning"
+    );
+    let response = web(
+        &app,
+        Method::POST,
+        &delete_url,
+        Some(cookie),
+        Some(ORIGIN),
+        "",
+        PEER,
+    )
+    .await;
+    let location = response.headers()[header::LOCATION].to_str().unwrap();
+    assert!(location.contains("entry_deleted=true") && location.ends_with("#entries"));
+    assert!(location.contains("q=past+learning"));
+    expect(
+        api(
+            &app,
+            Method::GET,
+            &format!("/api/v1/logs/{id}"),
+            Some(ADMIN),
+            None,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+
+    let id = uuid::Uuid::new_v4();
+    let form = format!(
+        "request_id={id}&metric=vocabulary&amount=1.25&language=ja&occurred_at=2026-05-17T12%3A30&note="
+    );
+    let error = expect(
+        web(
+            &app,
+            Method::POST,
+            manual_path,
+            Some(cookie),
+            Some(ORIGIN),
+            &form,
+            PEER,
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let error = String::from_utf8(error).unwrap();
+    assert!(error.contains("Count amounts must be whole numbers"));
+    assert!(error.contains("value=\"1.25\""));
+
+    let response = web(
+        &app,
+        Method::POST,
+        "/settings/data/podcast_sessions/remove",
+        Some(cookie),
+        Some(ORIGIN),
+        "",
+        PEER,
+    )
+    .await;
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "/settings/data?saved=true"
+    );
+    expect(
+        web(
+            &app,
+            Method::POST,
+            "/settings/data/vocabulary/remove",
+            Some(cookie),
+            Some(ORIGIN),
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let removed_logs = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/logs?metric=podcast_sessions",
+            Some(ADMIN),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(removed_logs["logs"], json!([]));
+    expect(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/logs",
+            Some(ADMIN),
+            Some(custom.clone()),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let response = web(
+        &app,
+        Method::POST,
+        "/settings/data/podcast_sessions/allow",
+        Some(cookie),
+        Some(ORIGIN),
+        "",
+        PEER,
+    )
+    .await;
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "/settings/data?saved=true"
+    );
+    expect(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/logs",
+            Some(ADMIN),
+            Some(custom),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+
+    let usage = web(&app, Method::GET, "/docs", None, None, "", PEER).await;
+    assert_eq!(usage.headers()[header::LOCATION], "/docs/usage");
+    let docs = expect(
+        web(&app, Method::GET, "/docs/api", None, None, "", PEER).await,
+        StatusCode::OK,
+    )
+    .await;
+    let docs = String::from_utf8(docs).unwrap();
+    assert!(docs.contains("Documentation pages") && docs.contains("metric_unit"));
+    assert!(!docs.contains("<h3>Server configuration</h3>"));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn checkpoints_replace_previous_totals_and_reconcile_opening_imports(db: PgPool) {
+    let app = app(db).await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    let today = chrono::Utc::now().date_naive();
+    let yesterday = today.pred_opt().unwrap();
+    let older = yesterday.pred_opt().unwrap();
+    let tomorrow = today.succ_opt().unwrap();
+    let end = tomorrow.succ_opt().unwrap();
+    let events = [
+        (format!("{older}T12:00:00Z"), 300, "ja", "sample", json!({})),
+        (
+            format!("{yesterday}T12:30:00Z"),
+            2000,
+            "ja",
+            "manual",
+            json!({"checkpoint":true}),
+        ),
+        (
+            format!("{yesterday}T13:30:00Z"),
+            2000,
+            "ja",
+            "manual",
+            json!({"checkpoint":true}),
+        ),
+        (
+            format!("{today}T08:00:00Z"),
+            4026,
+            "ja",
+            "anki",
+            json!({"baseline":true}),
+        ),
+        (format!("{today}T10:00:00Z"), 5, "ja", "anki", json!({})),
+        (
+            format!("{today}T11:00:00Z"),
+            1500,
+            "ja",
+            "other",
+            json!({"baseline":true}),
+        ),
+        (format!("{today}T11:00:00Z"), 7, "en", "other", json!({})),
+    ];
+    for (at, amount, language, source, metadata) in events {
+        let payload = json!({"metric":"vocabulary","occurred_at":at,"amount":amount,
+            "language":language,"source":source,"metadata":metadata});
+        expect(
+            api(
+                &app,
+                Method::POST,
+                "/api/v1/logs",
+                Some(ADMIN),
+                Some(payload),
+            )
+            .await,
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    for (language, expected) in [("&language=ja", 4031.0), ("", 4038.0)] {
+        let totals = json_body(
+            api(
+                &app,
+                Method::GET,
+                &format!("/api/v1/metrics/totals?metric=vocabulary{language}"),
+                Some(ADMIN),
+                None,
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(totals[0]["value"].as_f64(), Some(expected));
+        let history = json_body(
+            api(
+                &app,
+                Method::GET,
+                &format!(
+                    "/api/v1/metrics/history?metric=vocabulary&from={yesterday}&to={end}{language}"
+                ),
+                Some(ADMIN),
+                None,
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        let values: Vec<_> = history["points"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|point| point["value"].as_f64().unwrap())
+            .collect();
+        assert_eq!(values, vec![2000.0, expected, expected]);
+        assert_eq!(history["checkpoints"].as_array().unwrap().len(), 1);
+        assert_eq!(history["checkpoints"][0]["date"], yesterday.to_string());
+        assert_eq!(history["checkpoints"][0]["amount"].as_f64(), Some(2000.0));
+    }
+
+    let signed_in = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        "username=admin&password=a+new+admin+password",
+        PEER,
+    )
+    .await;
+    let cookie = signed_in.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let dashboard = expect(
+        web(&app, Method::GET, "/", Some(cookie), None, "", PEER).await,
+        StatusCode::OK,
+    )
+    .await;
+    let dashboard = String::from_utf8(dashboard).unwrap();
+    assert!(dashboard.contains(&format!("{}: 1700", yesterday.format("%d %b"))));
+    assert!(dashboard.contains(&format!("{}: 2031", today.format("%d %b"))));
+    let graph = expect(
+        web(&app, Method::GET, "/data", Some(cookie), None, "", PEER).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(String::from_utf8_lossy(&graph).contains(&format!(
+        "Latest checkpoint was 2,000 on {}.",
+        yesterday.format("%d %b %Y")
+    )));
+
+    let reset = json!({"metric":"vocabulary","occurred_at":format!("{tomorrow}T13:00:00Z"),"source":"manual",
+        "language":"ja","amount":0,"metadata":{"checkpoint":true}});
+    expect(
+        api(&app, Method::POST, "/api/v1/logs", Some(ADMIN), Some(reset)).await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let totals = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/metrics/totals?metric=vocabulary&language=ja",
+            Some(ADMIN),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(totals[0]["value"].as_f64(), Some(0.0));
+}
