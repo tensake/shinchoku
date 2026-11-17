@@ -1,0 +1,797 @@
+use std::{
+    io::{Cursor, Read},
+    net::SocketAddr,
+};
+
+use axum::{
+    Router,
+    body::{Body, to_bytes},
+    extract::ConnectInfo,
+    http::{Method, Request, StatusCode, header},
+    response::Response,
+};
+use base64::{Engine, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use shinchoku::{Config, initialize, router};
+use sqlx::PgPool;
+use tower::ServiceExt;
+
+const ORIGIN: &str = "http://localhost:1040";
+const RECOVERY: &str = "temporary admin recovery";
+const ADMIN: (&str, &str) = ("admin", "a new admin password");
+const INITIAL: (&str, &str) = ("learner", "temporary learner password");
+const LEARNER: (&str, &str) = ("learner", "a new learner password");
+const OTHER: (&str, &str) = ("another", "another new password");
+const PEER: &str = "127.0.0.1:8080";
+
+async fn app(db: PgPool) -> Router {
+    router(
+        initialize(
+            db,
+            Config {
+                public_origin: ORIGIN.into(),
+                trusted_proxy: None,
+                recovery_password: Some(RECOVERY.into()),
+            },
+        )
+        .await
+        .unwrap(),
+    )
+}
+
+fn request(method: Method, path: &str, peer: &str) -> axum::http::request::Builder {
+    Request::builder()
+        .method(method)
+        .uri(path)
+        .extension(ConnectInfo(peer.parse::<SocketAddr>().unwrap()))
+}
+
+async fn api(
+    app: &Router,
+    method: Method,
+    path: &str,
+    credentials: Option<(&str, &str)>,
+    data: Option<Value>,
+) -> Response {
+    let mut request = request(method, path, PEER);
+    if let Some((username, password)) = credentials {
+        request = request.header(
+            header::AUTHORIZATION,
+            format!(
+                "Basic {}",
+                STANDARD.encode(format!("{username}:{password}"))
+            ),
+        );
+    }
+    let body = match data {
+        Some(data) => {
+            request = request.header(header::CONTENT_TYPE, "application/json");
+            Body::from(data.to_string())
+        }
+        None => Body::empty(),
+    };
+    app.clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap()
+}
+
+async fn expect(response: Response, status: StatusCode) -> Vec<u8> {
+    let actual = response.status();
+    let body = to_bytes(response.into_body(), 20 * 1024 * 1024)
+        .await
+        .unwrap()
+        .to_vec();
+    assert_eq!(actual, status, "{}", String::from_utf8_lossy(&body));
+    body
+}
+
+async fn json_body(response: Response, status: StatusCode) -> Value {
+    serde_json::from_slice(&expect(response, status).await).unwrap()
+}
+
+async fn change(app: &Router, credentials: (&str, &str), new_password: &str) {
+    expect(
+        api(
+            app,
+            Method::POST,
+            "/api/v1/me/password",
+            Some(credentials),
+            Some(json!({"current_password": credentials.1, "password": new_password})),
+        )
+        .await,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+}
+
+async fn create(app: &Router, username: &str, temporary: &str) -> Value {
+    json_body(
+        api(
+            app,
+            Method::POST,
+            "/api/v1/admin/users",
+            Some(ADMIN),
+            Some(json!({"username": username, "display_name": username, "password": temporary})),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn learning_api_and_privacy(db: PgPool) {
+    let app = app(db).await;
+    let response = api(&app, Method::GET, "/api/v1/me", None, None).await;
+    assert!(response.headers().get(header::WWW_AUTHENTICATE).is_some());
+    expect(response, StatusCode::UNAUTHORIZED).await;
+    expect(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/admin/users",
+            Some(("admin", RECOVERY)),
+            None,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    let user = create(&app, INITIAL.0, INITIAL.1).await;
+    assert_eq!(user["must_change_password"], true);
+    assert_eq!(user["public_share"], false);
+    assert!(user.get("password_hash").is_none());
+    let user_id = user["id"].as_str().unwrap();
+    expect(
+        api(&app, Method::GET, "/api/v1/logs", Some(INITIAL), None).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    change(&app, INITIAL, LEARNER.1).await;
+    expect(
+        api(&app, Method::GET, "/api/v1/me", Some(INITIAL), None).await,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    create(&app, OTHER.0, "another temp password").await;
+    change(&app, (OTHER.0, "another temp password"), OTHER.1).await;
+    expect(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/admin/users",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+
+    let custom = json_body(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/metrics",
+            Some(LEARNER),
+            Some(json!({"key": "lessons", "label": "Lessons", "unit": "count"})),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    assert_eq!(custom["kind"], "custom");
+    let entry = json!({"metric":"watch_time","amount":2.5,"source":"miiru","external_id":"episode-1",
+        "occurred_at":"2026-11-16T01:00:00.123456789Z","metadata":{"private":"episode title"}});
+    let event = json_body(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/add_log",
+            Some(LEARNER),
+            Some(entry.clone()),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let event_id = event["id"].as_str().unwrap();
+    let retry = json_body(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/logs",
+            Some(LEARNER),
+            Some(entry),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(retry, event);
+    expect(api(&app, Method::POST, "/api/v1/logs", Some(LEARNER),
+        Some(json!({"metric":"watch_time","amount":3,"source":"miiru","external_id":"episode-1"}))).await, StatusCode::CONFLICT).await;
+
+    for (metric, amount, at) in [
+        ("vocabulary", 7500, "2026-11-15T16:00:00Z"),
+        ("grammar", 20, "2026-11-15T16:00:00Z"),
+        ("grammar", 50, "2026-11-16T16:00:00Z"),
+    ] {
+        expect(
+            api(
+                &app,
+                Method::POST,
+                "/api/v1/logs",
+                Some(LEARNER),
+                Some(json!({"metric":metric,"amount":amount,"occurred_at":at,"source":"anki"})),
+            )
+            .await,
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    let listed = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/list_log?max=1&offset=1&source=anki",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(listed["logs"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["next_offset"], 2);
+    assert_eq!(listed["logs"][0]["source"], "anki");
+    let totals = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/metrics/totals?metric=grammar",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(totals[0]["value"].as_f64(), Some(50.0));
+    assert_eq!(totals[0]["events"], 2);
+    let daily = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/metrics/daily?metric=watch_time&from=2026-11-15&to=2026-11-18",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let points = daily["points"].as_array().unwrap();
+    assert_eq!(points.len(), 3);
+    assert_eq!(points[0]["value"].as_f64(), Some(0.0));
+    assert_eq!(points[1]["value"].as_f64(), Some(2.5));
+    let progress = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/progress/japanese",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(progress["percentage"].as_f64(), Some(44.5));
+    let progress = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/japanese-progress?vocabulary=15000&kanji=2136&grammar=100",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(progress["stage"]["stage"], 34);
+    expect(
+        api(
+            &app,
+            Method::GET,
+            &format!("/api/v1/get_log?id={event_id}"),
+            Some(OTHER),
+            None,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    expect(
+        api(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/logs/{event_id}"),
+            Some(OTHER),
+            Some(json!({"amount": 1})),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    expect(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/delete_log",
+            Some(OTHER),
+            Some(json!({"ids":[event_id]})),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let edited = json_body(
+        api(
+            &app,
+            Method::PATCH,
+            &format!("/api/v1/update_log?id={event_id}"),
+            Some(LEARNER),
+            Some(json!({"amount": 1.25})),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(edited["amount"].as_f64(), Some(1.25));
+    let public_path = format!("/api/v1/public/{user_id}");
+    expect(
+        api(&app, Method::GET, &public_path, None, None).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    expect(
+        api(
+            &app,
+            Method::PUT,
+            "/api/v1/me/sharing",
+            Some(LEARNER),
+            Some(json!({"public_share":true})),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let public = json_body(
+        api(&app, Method::GET, &public_path, None, None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(public["id"], user_id);
+    for key in ["username", "password_hash", "logs", "metadata"] {
+        assert!(public.get(key).is_none());
+    }
+
+    let imported = json!({"version":1,"display_name":"Updated name","theme":"rose-pine","language":"ja","progress_preset":"viiset"});
+    assert_eq!(
+        json_body(
+            api(
+                &app,
+                Method::PUT,
+                "/api/v1/me/settings",
+                Some(LEARNER),
+                Some(imported.clone())
+            )
+            .await,
+            StatusCode::OK
+        )
+        .await,
+        imported
+    );
+    let updated = json_body(
+        api(&app, Method::GET, "/api/v1/me", Some(LEARNER), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(updated["id"], user_id);
+    assert_eq!(updated["public_share"], true);
+    let legacy = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/japanese-progress?vocabulary=15000&kanji=2136&grammar=100",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(legacy["preset"], "tenset");
+
+    let export = expect(
+        api(&app, Method::GET, "/api/v1/me/export", Some(LEARNER), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    let mut archive = zip::ZipArchive::new(Cursor::new(export)).unwrap();
+    let mut account = String::new();
+    archive
+        .by_name("account.json")
+        .unwrap()
+        .read_to_string(&mut account)
+        .unwrap();
+    assert!(account.contains("Updated name"));
+    assert!(!account.contains("password_hash"));
+    let mut events = String::new();
+    archive
+        .by_name("events.ndjson")
+        .unwrap()
+        .read_to_string(&mut events)
+        .unwrap();
+    assert_eq!(events.lines().count(), 4);
+    assert!(events.contains("episode title"));
+
+    expect(
+        api(
+            &app,
+            Method::DELETE,
+            "/api/v1/delete_log",
+            Some(LEARNER),
+            Some(json!({"ids":[event_id,"499bcd0f-b064-482e-bebf-e14561ed9fdf"]})),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    expect(
+        api(
+            &app,
+            Method::GET,
+            &format!("/api/v1/logs/{event_id}"),
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    expect(
+        api(
+            &app,
+            Method::DELETE,
+            &format!("/api/v1/logs/{event_id}"),
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let admin_path = format!("/api/v1/admin/users/{user_id}");
+    expect(
+        api(
+            &app,
+            Method::GET,
+            &format!("{admin_path}/stats"),
+            Some(ADMIN),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    expect(
+        api(&app, Method::DELETE, &admin_path, Some(ADMIN), None).await,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    expect(
+        api(&app, Method::GET, &public_path, None, None).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+}
+
+async fn web(
+    app: &Router,
+    method: Method,
+    path: &str,
+    cookie: Option<&str>,
+    origin: Option<&str>,
+    form: &str,
+    peer: &str,
+) -> Response {
+    let mut request = request(method, path, peer);
+    if let Some(cookie) = cookie {
+        request = request.header(header::COOKIE, cookie);
+    }
+    if let Some(origin) = origin {
+        request = request.header(header::ORIGIN, origin);
+    }
+    app.clone()
+        .oneshot(
+            request
+                .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+                .body(Body::from(form.to_owned()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn browser_session_setup_and_rate_limit(db: PgPool) {
+    let app = app(db).await;
+    let response = web(&app, Method::GET, "/", None, None, "", PEER).await;
+    assert_eq!(response.headers()[header::LOCATION], "/login");
+    let login_form = "username=admin&password=temporary+admin+recovery";
+    let response = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some("https://example.org"),
+        login_form,
+        PEER,
+    )
+    .await;
+    expect(response, StatusCode::FORBIDDEN).await;
+    let response = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        login_form,
+        PEER,
+    )
+    .await;
+    assert_eq!(response.headers()[header::LOCATION], "/settings/password");
+    let set_cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(set_cookie.contains("HttpOnly; SameSite=Strict"));
+    let cookie = set_cookie.split(';').next().unwrap().to_owned();
+    let page = expect(
+        web(
+            &app,
+            Method::GET,
+            "/settings/password",
+            Some(&cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(String::from_utf8_lossy(&page).contains("Change your password"));
+    let form = "current_password=temporary+admin+recovery&password=a+new+admin+password";
+    let response = web(
+        &app,
+        Method::POST,
+        "/settings/password",
+        Some(&cookie),
+        Some(ORIGIN),
+        form,
+        PEER,
+    )
+    .await;
+    assert_eq!(response.headers()[header::LOCATION], "/login?changed=true");
+    let response = web(&app, Method::GET, "/", Some(&cookie), None, "", PEER).await;
+    assert_eq!(response.headers()[header::LOCATION], "/login");
+
+    let response = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        "username=admin&password=a+new+admin+password",
+        PEER,
+    )
+    .await;
+    let cookie = response.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_owned();
+    let dashboard = expect(
+        web(&app, Method::GET, "/", Some(&cookie), None, "", PEER).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(String::from_utf8_lossy(&dashboard).contains("Learning dashboard"));
+    let response = web(
+        &app,
+        Method::POST,
+        "/settings/appearance",
+        Some(&cookie),
+        Some(ORIGIN),
+        "theme=catppuccin",
+        PEER,
+    )
+    .await;
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "/settings/appearance?saved=true"
+    );
+    let page = expect(
+        web(
+            &app,
+            Method::GET,
+            "/settings/appearance",
+            Some(&cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(String::from_utf8_lossy(&page).contains("data-theme=\"catppuccin\""));
+    let settings = json!({
+        "version": 1, "display_name": "Updated through the browser",
+        "theme": "tokyo-night", "language": "ja", "progress_preset": "tenset"
+    });
+    let upload = format!(
+        "--boundary\r\nContent-Disposition: form-data; name=\"settings\"; filename=\"settings.json\"\r\nContent-Type: application/json\r\n\r\n{settings}\r\n--boundary--\r\n"
+    );
+    let response = app
+        .clone()
+        .oneshot(
+            request(Method::POST, "/settings/backup/import", PEER)
+                .header(header::COOKIE, &cookie)
+                .header(header::ORIGIN, ORIGIN)
+                .header(
+                    header::CONTENT_TYPE,
+                    "multipart/form-data; boundary=boundary",
+                )
+                .body(Body::from(upload))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "/settings/backup?saved=true"
+    );
+    let file = expect(
+        web(
+            &app,
+            Method::GET,
+            "/settings/backup/settings.json",
+            Some(&cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(serde_json::from_slice::<Value>(&file).unwrap(), settings);
+
+    let response = web(
+        &app,
+        Method::POST,
+        "/logout",
+        Some(&cookie),
+        Some(ORIGIN),
+        "",
+        PEER,
+    )
+    .await;
+    assert_eq!(response.headers()[header::LOCATION], "/login");
+    assert_eq!(
+        web(&app, Method::GET, "/", Some(&cookie), None, "", PEER)
+            .await
+            .headers()[header::LOCATION],
+        "/login"
+    );
+
+    let bad = "username=admin&password=wrong";
+    for _ in 0..10 {
+        expect(
+            web(
+                &app,
+                Method::POST,
+                "/login",
+                None,
+                Some(ORIGIN),
+                bad,
+                "127.0.0.2:8080",
+            )
+            .await,
+            StatusCode::UNAUTHORIZED,
+        )
+        .await;
+    }
+    let response = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        bad,
+        "127.0.0.2:8080",
+    )
+    .await;
+    assert!(
+        response.headers()[header::RETRY_AFTER]
+            .to_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            > 0
+    );
+    expect(response, StatusCode::TOO_MANY_REQUESTS).await;
+    let response = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        bad,
+        "127.0.0.3:8080",
+    )
+    .await;
+    expect(response, StatusCode::UNAUTHORIZED).await;
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn production_transport_requires_the_trusted_proxy(db: PgPool) {
+    let app = router(
+        initialize(
+            db,
+            Config {
+                public_origin: "https://learn.example.org".into(),
+                trusted_proxy: Some("127.0.0.1".parse().unwrap()),
+                recovery_password: Some(RECOVERY.into()),
+            },
+        )
+        .await
+        .unwrap(),
+    );
+    for (peer, proto) in [(PEER, "http"), ("127.0.0.2:8080", "https")] {
+        let response = app
+            .clone()
+            .oneshot(
+                request(Method::GET, "/login", peer)
+                    .header("x-forwarded-proto", proto)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        expect(response, StatusCode::FORBIDDEN).await;
+    }
+    let login = request(Method::POST, "/login", PEER)
+        .header("x-forwarded-proto", "https")
+        .header("x-real-ip", "192.0.2.1")
+        .header(header::ORIGIN, "https://learn.example.org")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from(
+            "username=admin&password=temporary+admin+recovery",
+        ))
+        .unwrap();
+    let response = app.oneshot(login).await.unwrap();
+    assert_eq!(response.headers()[header::LOCATION], "/settings/password");
+    let cookie = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    assert!(cookie.starts_with("__Host-shinchoku="));
+    assert!(cookie.ends_with("; Secure"));
+}

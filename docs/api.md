@@ -1,0 +1,96 @@
+# REST API v1
+
+The API uses JSON and HTTP Basic Auth with a UTF-8 username and password. Send `Authorization: Basic <base64(username:password)>` on every authenticated request. Use HTTPS for any remote instance. API access is tied to the account whose credentials are supplied. The public profile endpoint is available without credentials when the owner enables sharing.
+
+`curl -u learner` prompts for a password. To record two and a half hours of watching:
+
+```sh
+curl -u learner --json '{
+  "metric": "watch_time",
+  "amount": 2.5,
+  "source": "miiru",
+  "language": "ja",
+  "occurred_at": "2026-11-16T13:00:00Z",
+  "external_id": "watch-session-42"
+}' https://learn.example.org/api/v1/logs
+```
+
+### Authentication, settings, and account management
+
+All paths in the tables are relative to `/api/v1` unless otherwise specified.
+
+| Method and path | Request and response |
+| --- | --- |
+| `GET /me` | Profile with UUID, username, display name, role, preferences, and `must_change_password` |
+| `POST /me/password` | `{"current_password":"...","password":"..."}`. Returns 204. Use the temporary/recovery password in both Basic Auth and `current_password` during initial setup. |
+| `GET /me/settings` | Current portable settings JSON |
+| `PUT /me/settings` | Import a complete settings object. Returns the updated settings. |
+| `GET /me/settings/export` | Portable settings JSON attachment |
+| `PUT /me/sharing` | `{"public_share":true}` or `{"public_share":false}`. Returns the updated profile. |
+| `GET /me/export` | ZIP of account data |
+| `GET /public/{id}` | Public UUID, display name, dashboard language, and aggregate metrics for that language. Returns 404 if unavailable. |
+| `GET /admin/users` | User profiles. Supports `max` and `offset`. |
+| `POST /admin/users` | `{"username":"learner","display_name":"Learner","password":"temporary-password"}`. Returns the new profile with HTTP 201. |
+| `GET /admin/users/{id}/stats` | User profile and metric totals. Supports the filters below. |
+| `DELETE /admin/users/{id}` | Delete the learner's account and associated records. Returns 204. |
+
+A settings object looks like `{"version":1,"display_name":"Learner","theme":"system","language":"ja","progress_preset":"tenset"}`. Supported themes are `system`, `light`, `dark`, `rose-pine`, `catppuccin`, `github`, `tokyo-night`, and `gruvbox`. Only identification and password replacement are available with temporary or recovery credentials.
+
+### Metric definitions
+
+| Key | Unit | Aggregation |
+| --- | --- | --- |
+| `vocabulary`, `kanji` | `count` | Sum of positive whole-number increments |
+| `watch_time`, `read_time`, `listen_time`, `speak_time`, `write_time`, `study_time` | `hours` | Sum of positive decimal hours |
+| `grammar` | `percentage` | Latest snapshot, from 0 through 100 |
+
+`GET /metrics` lists definitions as objects with `key`, `label`, `unit`, and `kind`. To define a custom metric, send `POST /metrics` with `{"key":"lessons_completed","label":"Lessons completed","unit":"count"}`. The response is HTTP 201 with `kind: "custom"`. Keys begin with a lowercase ASCII letter and may contain lowercase letters, digits, and underscores, up to 64 characters. Keys are scoped to an account. Standard and custom metrics use the same units and aggregation rules.
+
+### Events
+
+| Method and path | Request and response |
+| --- | --- |
+| `POST /logs` or `POST /add_log` | JSON event. Returns HTTP 201 and the event with its UUID. An identical retry with a matching source and external ID returns HTTP 200 and the stored event. |
+| `GET /logs` or `GET /list_log` | Paginated event list. Response contains `logs`, `max`, `offset`, and nullable `next_offset`. |
+| `GET /logs/{id}` or `GET /get_log?id={id}` | Read one event. |
+| `PATCH /logs/{id}` or `PATCH /update_log?id={id}` | Change any of `metric`, `amount`, `language`, `occurred_at`, or `metadata`. Returns the updated event. Metadata is replaced as a unit. |
+| `DELETE /logs/{id}` | Delete one event. Returns 204. |
+| `DELETE /delete_log` or `POST /delete_log` | `{"id":"..."}` or `{"ids":["...","..."]}`. Deletes up to 200 events atomically and returns `{"deleted":2}` for two deleted events. Missing or inaccessible UUIDs fail the whole batch with 404. |
+
+For a new event, provide `metric`, numeric `amount`, and `source`. Source keys accept 1 to 64 lowercase ASCII letters, digits, dots, underscores and hyphens. Event amounts have at most six decimal places. Count and hours amounts are capped at 1,000,000,000 per event. Optional `language` defaults to the account's current dashboard language and is normalized to lowercase. Optional `occurred_at` defaults to server time. Send RFC 3339 timestamps including a zone. The server stores times at microsecond precision and returns UTC values. Optional `metadata` is a JSON object of up to 16 KiB and defaults to `{}`.
+
+Supply a stable `external_id` of 1 to 200 bytes for idempotent writes. The combination of account, source, and external ID is unique. Retry with the same payload. A different event body for the same key yields 409. Use the returned UUID to edit or delete. A deleted event releases its external ID. Event responses also include `created_at` and `updated_at`.
+
+The event list defaults to `max=50&offset=0`. Allowed page sizes are 1 to 200. Events are ordered by occurrence time, newest first, with UUID as a tie-breaker. Filters are `metric`, `source`, `language`, `from` (inclusive UTC date), and `to` (exclusive UTC date). Send `YYYY-MM-DD` for dates.
+
+### Totals and series
+
+`GET /metrics/totals` supports the same filters as the event list. It returns an array of metric definitions with `value` and matching event count `events`. Count and hours metrics with no matching events return 0. Empty percentage metrics return `null`. A percentage total selects the latest matching event by occurrence time and UUID. Filters for `language` and `source` can isolate independent learning activities.
+
+`GET /metrics/daily?metric=vocabulary&language=ja&from=2026-11-12&to=2026-11-19` returns `metric`, the date boundaries, and ordered `points` with `date` and `value`. Missing count and hours days yield 0. Missing percentage days yield `null`. Without dates the result covers the last seven UTC calendar days including today. The allowed span is 1 to 366 days.
+
+### Japanese progress
+
+`GET /progress/presets` lists preset definitions, units, targets, weights, and event input keys. `GET /progress/japanese` uses Japanese (`ja`) event totals and the saved preset. Use `?preset=viiset` to override it. Clients with their own counters can supply every input directly, for example:
+
+```text
+GET /api/v1/progress/japanese?preset=tenset&vocabulary=7500&kanji=1068&grammar=40
+```
+
+`GET /api/japanese-progress` is a compatibility alias for the Anki add-on. For local Anki counts, set the add-on's server URL and credentials, then use that path. The compatibility endpoint defaults to `tenset` when the add-on supplies local counts. The response includes `percentage`, `preset`, `stage` (including titles and description), `totalStages`, `metrics`, and `_version_`.
+
+| Preset | Inputs and targets | Weights |
+| --- | --- | --- |
+| `tenset` | 15,000 vocabulary, 2,136 kanji, 100% grammar | 82%, 11%, 7% |
+| `viiset` | 10,000 vocabulary, 1,500 hours of immersion, 100 hours of output, 100% grammar | 45%, 40%, 10%, 5% |
+
+Each contribution equals its weight multiplied by the current amount divided by its target, with current capped at the target. The server rounds the weighted sum to two decimal places. Stages advance every three percentage points, with stage 34 starting at 99%. Viiset immersion sums watching, reading and listening hours. Output sums speaking and writing hours. Use one activity metric per timed session to avoid double-counting.
+
+### Client integration
+
+- **Anki** can use the compatibility alias to calculate progress from local deck counters. To log events, emit one vocabulary or kanji increment when an item first meets your learning criterion, using a stable source ID based on the item's durable identity. Send grammar completion as a percentage snapshot.
+- **Miiru** can send elapsed watching hours per finalized session. If mined cards are later counted by Anki, use a separate custom metric for mining activity so the same word is counted once toward vocabulary.
+- Persist the event UUID or source external ID alongside local records. Use the UUID for subsequent edits and deletions and the external ID for retries.
+- Handle 400/422 as invalid input, 401 as invalid credentials, 403 as an account setup or permission issue, 404 as an unavailable resource, 409 as a conflicting key, and 429 as rate limited. HTTP 429 includes `Retry-After` in seconds. Server errors can be retried with backoff and the same external ID.
+
+Custom API errors use `{"error":"message"}`. Clients should handle HTTP status codes even when a proxy or request extractor returns a different error body.

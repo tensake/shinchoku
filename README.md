@@ -1,2 +1,41 @@
-# shinchoku
-A server to track progress in learning.
+# Shinchoku
+
+Shinchoku collects learning activity from tools such as Anki and miiru. It provides a web dashboard and a versioned API for recording events and querying learning totals.
+
+## Run locally
+
+Use Rust 1.94 or newer and a PostgreSQL database. To start a local database with Docker:
+
+```sh
+docker run --name shinchoku-db -d \
+  -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_USER=shinchoku \
+  -e POSTGRES_PASSWORD=local-dev-password \
+  -e POSTGRES_DB=shinchoku \
+  -v shinchoku-db:/var/lib/postgresql/data postgres:17
+```
+
+Start the app after PostgreSQL is ready:
+
+```sh
+export DATABASE_URL='postgres://shinchoku:local-dev-password@127.0.0.1:5432/shinchoku'
+cargo run --locked --release
+```
+
+Open [Shinchoku](http://localhost:1040). On first startup, the server applies migrations and prints a randomly generated temporary password for `admin` to standard error. Sign in, replace the temporary password, then open **Administration** to provision learners.
+
+- [Operator guide](docs/guide.md)
+- [REST API and integration guide](docs/api.md)
+- Both guides are available at [`/docs`](http://localhost:1040/docs) on the running server.
+
+## Test
+
+```sh
+cargo test --locked
+DATABASE_URL='postgres://shinchoku:local-dev-password@127.0.0.1:5432/shinchoku' \
+  cargo test --locked --test http -- --ignored
+```
+
+The ignored HTTP tests require a disposable PostgreSQL instance with permission to create and drop test databases.
+
+The interface uses [Lucide](https://lucide.dev/) icons under the terms in [assets/LUCIDE-LICENSE](assets/LUCIDE-LICENSE).

@@ -1,0 +1,254 @@
+mod components;
+mod data;
+mod settings;
+
+use std::net::SocketAddr;
+
+use axum::{
+    Form, Router,
+    extract::{ConnectInfo, Path, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
+    response::{Html, IntoResponse, Redirect, Response},
+    routing::{get, post},
+};
+use leptos::prelude::*;
+use serde::Deserialize;
+use uuid::Uuid;
+
+use crate::{
+    App, api,
+    auth::{self, Identity, Web},
+    error::Error,
+    learning::{self, Filter},
+};
+use components::{frame, heading, icon, totals_table};
+
+pub fn routes() -> Router<App> {
+    Router::new()
+        .route("/", get(data::dashboard))
+        .route("/data", get(data::overview))
+        .route("/data/metrics", post(data::new_metric))
+        .route(
+            "/settings",
+            get(|| async { Redirect::to("/settings/profile") }),
+        )
+        .route("/settings/{tab}", get(settings::page))
+        .route(
+            "/settings/profile",
+            get(settings::page).post(settings::profile),
+        )
+        .route(
+            "/settings/appearance",
+            get(settings::page).post(settings::appearance),
+        )
+        .route(
+            "/settings/sharing",
+            get(settings::page).post(settings::sharing),
+        )
+        .route(
+            "/settings/password",
+            get(settings::page).post(settings::password),
+        )
+        .route("/settings/backup/import", post(settings::import))
+        .route(
+            "/settings/backup/settings.json",
+            get(settings::settings_download),
+        )
+        .route("/settings/backup/data.zip", get(settings::data_download))
+        .route("/admin", get(data::admin).post(data::new_user))
+        .route("/admin/{id}", get(data::admin_user))
+        .route("/admin/{id}/delete", post(data::delete_user))
+        .route("/share/{id}", get(shared))
+        .route("/login", get(login).post(sign_in))
+        .route("/logout", post(sign_out))
+        .route("/docs", get(docs))
+        .route(
+            "/assets/style.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    include_str!("../assets/style.css"),
+                )
+            }),
+        )
+        .route(
+            "/assets/icons.svg",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/svg+xml")],
+                    include_str!("../assets/icons.svg"),
+                )
+            }),
+        )
+        .fallback(|| async { UiError::from(Error::missing()) })
+}
+
+pub struct UiError(Error);
+pub type UiResult<T> = std::result::Result<T, UiError>;
+
+impl From<Error> for UiError {
+    fn from(error: Error) -> Self {
+        Self(error)
+    }
+}
+
+impl IntoResponse for UiError {
+    fn into_response(self) -> Response {
+        let error = self.0;
+        let title = error.status.canonical_reason().unwrap_or("Request failed");
+        let content = view! {
+            <main class="login-shell"><section class="panel login-panel">
+                <h1>{title}</h1>
+                <p>{error.message.clone()}</p>
+                <a class="button" href="/">"Return to dashboard"</a>
+            </section></main>
+        };
+        let mut response = (error.status, frame(title, "system", content)).into_response();
+        error.apply_retry_header(&mut response);
+        response
+    }
+}
+
+fn guard(
+    identity: Option<Identity>,
+    password_page: bool,
+) -> std::result::Result<Identity, Redirect> {
+    let identity = identity.ok_or_else(|| Redirect::to("/login"))?;
+    if !password_page && identity.active().is_err() {
+        return Err(Redirect::to("/settings/password"));
+    }
+    Ok(identity)
+}
+
+fn with_cookie(response: impl IntoResponse, cookie: String) -> UiResult<Response> {
+    let mut response = response.into_response();
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie).map_err(Error::internal)?,
+    );
+    Ok(response)
+}
+
+fn login_page(message: Option<String>, changed: bool) -> Html<String> {
+    let body = view! {
+        <main class="login-shell">
+            <section class="panel login-panel">
+                <div class="login-brand">{icon("layers")}"Shinchoku"</div>
+                <h1>"Sign in"</h1>
+                {changed.then(|| view! { <p class="notice" role="status">"Password updated. Sign in with your new password."</p> })}
+                {message.map(|message| view! { <p class="notice error" role="alert">{message}</p> })}
+                <form class="stack form" action="/login" method="post">
+                    <label>"Username"<input name="username" autocomplete="username" maxlength="40" required /></label>
+                    <label>"Password"<input name="password" type="password" autocomplete="current-password" maxlength="1024" required /></label>
+                    <button class="button primary" type="submit">"Sign in"{icon("arrow-right")}</button>
+                </form>
+                <a class="login-docs" href="/docs">"Documentation"</a>
+            </section>
+        </main>
+    };
+    frame("Sign in", "system", body)
+}
+
+#[derive(Deserialize)]
+struct LoginQuery {
+    changed: Option<bool>,
+}
+
+async fn login(
+    Web(identity): Web,
+    axum::extract::Query(query): axum::extract::Query<LoginQuery>,
+) -> Response {
+    match identity {
+        Some(identity) if identity.active().is_err() => {
+            Redirect::to("/settings/password").into_response()
+        }
+        Some(_) => Redirect::to("/").into_response(),
+        None => login_page(None, query.changed.unwrap_or(false)).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct Login {
+    username: String,
+    password: String,
+}
+
+async fn sign_in(
+    State(app): State<App>,
+    peer: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Form(form): Form<Login>,
+) -> UiResult<Response> {
+    auth::check_origin(&app, &headers, true)?;
+    let ip = auth::request_ip(&app, &headers, Some(&peer))?;
+    let identity = match auth::authenticate(&app, ip, &form.username, form.password).await {
+        Ok(identity) => identity,
+        Err(error)
+            if matches!(
+                error.status,
+                StatusCode::UNAUTHORIZED | StatusCode::TOO_MANY_REQUESTS
+            ) =>
+        {
+            let mut response =
+                (error.status, login_page(Some(error.message.clone()), false)).into_response();
+            error.apply_retry_header(&mut response);
+            return Ok(response);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    auth::end_session(&app, &headers).await?;
+    let cookie = auth::create_session(&app, &identity).await?;
+    let path = if identity.active().is_ok() {
+        "/"
+    } else {
+        "/settings/password"
+    };
+    with_cookie(Redirect::to(path), cookie)
+}
+
+async fn sign_out(State(app): State<App>, headers: HeaderMap) -> UiResult<Response> {
+    auth::check_origin(&app, &headers, true)?;
+    auth::end_session(&app, &headers).await?;
+    with_cookie(Redirect::to("/login"), auth::expired_cookie(&app))
+}
+
+async fn shared(State(app): State<App>, Path(id): Path<Uuid>) -> UiResult<Html<String>> {
+    let profile = api::shared_profile(&app, id).await?;
+    let totals = learning::totals(
+        &app.db,
+        id,
+        Filter {
+            language: Some(profile.language.clone()),
+            ..Filter::default()
+        },
+    )
+    .await?;
+    let title = format!("{}'s learning progress", profile.display_name);
+    let body = view! {
+        <main class="standalone">
+            {heading(&title, &format!("Public totals for {}", profile.language))}
+            <section class="panel">{totals_table(totals)}</section>
+        </main>
+    };
+    Ok(frame(&title, &profile.theme, body))
+}
+
+async fn docs(Web(identity): Web) -> Html<String> {
+    let mut contents = String::new();
+    for doc in [
+        include_str!("../docs/guide.md"),
+        include_str!("../docs/api.md"),
+    ] {
+        let parser = pulldown_cmark::Parser::new_ext(doc, pulldown_cmark::Options::ENABLE_TABLES);
+        pulldown_cmark::html::push_html(&mut contents, parser);
+    }
+    let contents = view! { <article class="panel prose" inner_html=contents></article> };
+    match identity.filter(|identity| identity.active().is_ok()) {
+        Some(identity) => components::shell(&identity.user, "docs", "Documentation", contents),
+        None => frame(
+            "Documentation",
+            "system",
+            view! { <main class="standalone">{contents}</main> },
+        ),
+    }
+}

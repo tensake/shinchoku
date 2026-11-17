@@ -1,0 +1,172 @@
+[
+  {
+    "title": "Absolute Beginner",
+    "jp_title": "完全な初心者",
+    "description": "You are starting from scratch. You may recognize a few Japanese characters, greetings and basic expressions."
+  },
+  {
+    "title": "Japanese Newcomer",
+    "jp_title": "日本語入門者",
+    "description": "You are beginning to recognize common Japanese words, greetings and simple everyday expressions."
+  },
+  {
+    "title": "Curious Explorer",
+    "jp_title": "好奇心旺盛な探求者",
+    "description": "You are building your first vocabulary base and becoming familiar with basic sentence patterns."
+  },
+  {
+    "title": "Beginner",
+    "jp_title": "初級者",
+    "description": "You are learning everyday vocabulary, basic particles, numbers, time and simple introductions."
+  },
+  {
+    "title": "Elementary Beginner",
+    "jp_title": "初級学習者",
+    "description": "You are developing basic sentence structures and can start recognizing simple written Japanese."
+  },
+  {
+    "title": "Elementary Learner",
+    "jp_title": "初級学習の進展者",
+    "description": "You are expanding your everyday vocabulary and learning to express basic needs, preferences and activities."
+  },
+  {
+    "title": "Basic Japanese",
+    "jp_title": "基礎日本語習得者",
+    "description": "You are building a foundation for everyday conversations, simple descriptions and common situations."
+  },
+  {
+    "title": "Advanced Beginner",
+    "jp_title": "初級上位者",
+    "description": "You are becoming familiar with more sentence patterns, common kanji and a wider range of everyday expressions."
+  },
+  {
+    "title": "Pre-Intermediate",
+    "jp_title": "中級準備段階",
+    "description": "You can begin exploring easier Japanese content with dictionary assistance and recognize many common expressions."
+  },
+  {
+    "title": "Lower Intermediate",
+    "jp_title": "中級初期",
+    "description": "You are building enough vocabulary to approach beginner-friendly native content and understand familiar topics."
+  },
+  {
+    "title": "Developing Learner",
+    "jp_title": "成長中の学習者",
+    "description": "Your vocabulary is growing substantially. You can start attempting easier anime, manga and Japanese videos."
+  },
+  {
+    "title": "Intermediate Beginner",
+    "jp_title": "中級への移行者",
+    "description": "You are developing a stronger understanding of everyday Japanese and encountering more varied grammar and vocabulary."
+  },
+  {
+    "title": "Intermediate",
+    "jp_title": "中級者",
+    "description": "You have a growing foundation for understanding everyday conversations and reading simpler native materials."
+  },
+  {
+    "title": "Strong Intermediate",
+    "jp_title": "中級上位者",
+    "description": "You can start tackling more varied native content, including everyday entertainment and accessible manga."
+  },
+  {
+    "title": "Upper Intermediate",
+    "jp_title": "中上級者",
+    "description": "You are developing the vocabulary and grammar foundation needed for more challenging conversations and written materials."
+  },
+  {
+    "title": "Independent Learner",
+    "jp_title": "自立した学習者",
+    "description": "You can increasingly explore native Japanese resources independently, using dictionaries mainly for unfamiliar expressions."
+  },
+  {
+    "title": "Confident Learner",
+    "jp_title": "自信を持った学習者",
+    "description": "You have accumulated substantial Japanese knowledge and can tackle a wider variety of everyday native content."
+  },
+  {
+    "title": "Advanced Intermediate",
+    "jp_title": "中上級上位者",
+    "description": "You are building the foundation for understanding more complex dialogue, longer texts and less familiar topics."
+  },
+  {
+    "title": "Upper-Intermediate Plus",
+    "jp_title": "中上級熟達者",
+    "description": "You can begin exploring more demanding manga, anime and online content with increasingly less vocabulary assistance."
+  },
+  {
+    "title": "Pre-Advanced",
+    "jp_title": "上級準備段階",
+    "description": "You are approaching an advanced vocabulary and grammar foundation suitable for challenging native materials."
+  },
+  {
+    "title": "Advanced Learner",
+    "jp_title": "上級学習者",
+    "description": "You have built a substantial knowledge base and can begin tackling advanced articles, conversations and literature."
+  },
+  {
+    "title": "Advanced Japanese",
+    "jp_title": "上級日本語習得者",
+    "description": "Your knowledge covers a broad range of vocabulary, kanji and grammar, including many advanced structures."
+  },
+  {
+    "title": "Strong Advanced",
+    "jp_title": "上級上位者",
+    "description": "You can approach sophisticated native materials and recognize many nuanced expressions and complex sentence structures."
+  },
+  {
+    "title": "Highly Advanced",
+    "jp_title": "高度上級者",
+    "description": "You have an extensive language foundation for exploring complex anime, manga, discussions and longer written works."
+  },
+  {
+    "title": "Expert in Training",
+    "jp_title": "熟達者への道",
+    "description": "You are approaching your major learning targets and building an extensive vocabulary and grammar foundation."
+  },
+  {
+    "title": "Japanese Expert",
+    "jp_title": "日本語の達人",
+    "description": "You have accumulated a very large amount of Japanese knowledge and can study a wide variety of native materials."
+  },
+  {
+    "title": "Advanced Expert",
+    "jp_title": "高度な熟達者",
+    "description": "Your vocabulary, kanji and grammar targets are nearing completion, including many advanced language structures."
+  },
+  {
+    "title": "Near Proficiency",
+    "jp_title": "熟達目前",
+    "description": "You have completed most of your defined learning targets and possess an extensive Japanese knowledge base."
+  },
+  {
+    "title": "Highly Proficient",
+    "jp_title": "高い習熟度",
+    "description": "You are approaching the final stages of your vocabulary, kanji and grammar learning goals."
+  },
+  {
+    "title": "Japanese Specialist",
+    "jp_title": "日本語の専門家",
+    "description": "You have completed most of your planned curriculum and accumulated extensive knowledge of Japanese."
+  },
+  {
+    "title": "Mastery Candidate",
+    "jp_title": "達人候補",
+    "description": "Only a small portion of your defined learning targets remains. Your knowledge base is close to completion."
+  },
+  {
+    "title": "Near Mastery",
+    "jp_title": "達人目前",
+    "description": "You have completed almost all of your vocabulary, kanji and grammar targets."
+  },
+  {
+    "title": "Almost Master",
+    "jp_title": "ほぼ達人",
+    "description": "You are at the final stage of your learning journey, with very few remaining targets."
+  },
+  {
+    "title": "Japanese Master",
+    "jp_title": "日本語マスター",
+    "description": "You have completed all your defined vocabulary, kanji and grammar learning targets. Congratulations!"
+  }
+]
