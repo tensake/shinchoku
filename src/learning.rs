@@ -206,7 +206,7 @@ pub async fn removed_metrics(conn: &mut PgConnection, user: Uuid) -> Result<Vec<
     )
 }
 
-fn valid_key(key: &str) -> bool {
+pub(crate) fn valid_key(key: &str) -> bool {
     key.len() <= 64
         && key.as_bytes().first().is_some_and(u8::is_ascii_lowercase)
         && key
@@ -214,7 +214,7 @@ fn valid_key(key: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_')
 }
 
-fn valid_source(source: &str) -> bool {
+pub(crate) fn valid_source(source: &str) -> bool {
     !source.is_empty()
         && source.len() <= 64
         && source.bytes().all(|c| {
@@ -263,7 +263,7 @@ pub fn is_checkpoint(source: &str, metadata: &Value) -> bool {
         || (source == "manual" && metadata["baseline"].as_bool() == Some(true))
 }
 
-fn validate_metadata(metadata: &Value) -> Result<()> {
+pub(crate) fn validate_metadata(metadata: &Value) -> Result<()> {
     if !metadata.is_object() || metadata.to_string().len() > 16 * 1024 {
         return Err(Error::bad(
             "Metadata must be a JSON object of at most 16 KiB",
@@ -285,7 +285,7 @@ fn validate_metadata(metadata: &Value) -> Result<()> {
     Ok(())
 }
 
-fn validate_timestamp(at: DateTime<Utc>) -> Result<DateTime<Utc>> {
+pub(crate) fn validate_timestamp(at: DateTime<Utc>) -> Result<DateTime<Utc>> {
     // PostgreSQL stores microseconds. Normalize before comparing retried requests.
     if !(1970..=9999).contains(&chrono::Datelike::year(&at)) {
         return Err(Error::bad("Event time must be between 1970 and 9999"));

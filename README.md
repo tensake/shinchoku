@@ -1,6 +1,6 @@
 # Shinchoku
 
-Shinchoku collects learning activity from tools such as Anki and miiru. It provides a web dashboard and a versioned API for recording events and querying learning totals.
+Shinchoku collects learning metrics and telemetry from tools such as Anki and miiru. It provides a web dashboard and a versioned API for recording events and querying learning totals.
 
 ## Run locally
 
@@ -26,6 +26,7 @@ Run `cargo run --locked` from the repository root. An exported `DATABASE_URL` ta
 - [Usage guide](docs/guide.md)
 - [Server setup](docs/server.md)
 - [REST API and integration guide](docs/api.md)
+- [Telemetry API](docs/telemetry.md)
 - All guides are available at [`/docs`](http://localhost:1040/docs) on the running server.
 
 ## Test

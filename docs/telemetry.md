@@ -1,0 +1,103 @@
+# Telemetry API
+
+Telemetry records individual activity events. Each event belongs to an account and carries the client key that sent it. Use metrics for learning totals such as vocabulary size. A telemetry event can describe a pause, a mined term, or an activity interval without changing any learning metric.
+
+## Endpoints
+
+Use HTTP Basic Auth with the learner's credentials. Complete account setup before calling the API and use HTTPS for remote servers.
+
+| Method | Path | Result |
+| --- | --- | --- |
+| POST | `/api/v1/telemetry` | Create an event. Returns 201 with the stored event, including `id` and `created_at`. |
+| GET | `/api/v1/telemetry` | List matching events newest first. Returns `events`, `max`, `offset` and `next_offset`. |
+| GET | `/api/v1/telemetry/summary` | Count and duration totals, plus grouped results for clients and resources. |
+| GET | `/api/v1/telemetry/{id}` | Read an event by UUID. |
+| DELETE | `/api/v1/telemetry/{id}` | Remove an event by UUID. Returns 204. |
+
+The list and summary accept exact filters for `client`, `kind`, `language`, `resource_kind`, `resource_id`, and `resource_title`. `from` is inclusive and `to` is exclusive. Send UTC calendar dates as `YYYY-MM-DD`, for example `?client=miiru&from=2026-11-01&to=2026-12-01`.
+
+The list defaults to 50 events, accepts `max` from 1 to 200 and `offset` from 0, and has no default date filter. The summary defaults to 30 UTC calendar days including today. When only `to` is provided, it looks back 30 days from that boundary. Each summary includes totals and up to 20 client groups and 20 resource groups, ordered by recorded activity duration and event count.
+
+Telemetry is visible to the owning account and is included in its ZIP export as `telemetry.ndjson`. The public share and admin learning-stat routes omit telemetry. Other accounts receive 404 when trying to read or delete an event by UUID.
+
+## Event fields
+
+| Field | Meaning |
+| --- | --- |
+| `client` | Required. Stable client key such as `miiru` or `reader_app`. Use up to 64 lowercase ASCII letters, digits, dots, hyphens, or underscores. |
+| `kind` | Required. Snake-case key up to 64 characters, beginning with a lowercase ASCII letter. |
+| `occurred_at` | Required. RFC 3339 timestamp with a timezone. Use the event or interval start time. |
+| `duration_ms` | Optional nonnegative elapsed duration in milliseconds, up to 604800000. Required for `pause` and `activity`. |
+| `language` | Optional language tag. Defaults to the account's dashboard language. |
+| `resource` | Optional object. `title` is required when the object is present. Optional fields are `id`, `kind`, and nonnegative `position_ms`. |
+| `term` | Optional word or phrase, up to 200 characters. Required for `term_mined`. |
+| `external_id` | Optional stable ID from your client, up to 200 characters. |
+| `metadata` | Optional JSON object, up to 16 KiB. |
+
+A resource can describe an episode, book, article, lesson, or other learning material. Use a title of up to 300 characters, a client-local identifier of up to 200 characters, and a snake-case resource kind if useful. Position is an optional offset in milliseconds. Analytics group resources by client, resource kind, and stable ID, falling back to title when no ID is sent. Keep IDs and resource kinds consistent across events for the same material.
+
+## Recommended event kinds
+
+- **`activity`** measures elapsed active learning time. Send a completed interval with a duration that excludes pauses. Emit non-overlapping intervals to avoid double-counting.
+- **`pause`** measures a completed interruption. Record when the pause started, the amount of time spent paused, and where the learner was in the resource.
+- **`term_mined`** records the actual word or phrase, timestamp, and optional resource context. Only send a term after the capture succeeds.
+- **Custom kinds** support events such as `reference_lookup`, `exercise_completed`, or `bookmark_added`. They appear in the event log and event counts. Their durations are separate from the summary's `active_ms` and `paused_ms` totals.
+
+The summary reports `event_count`, `active_ms`, `pause_count`, `paused_ms`, and `terms_mined`. For intervals spanning midnight, filters include the entire event based on its start date. Split intervals at midnight if you need exact per-day attribution.
+
+## Examples
+
+Send a pause after the player resumes. Enter the password when curl prompts for it.
+
+```sh
+curl -u learner --json '{
+  "client": "miiru",
+  "kind": "pause",
+  "language": "ja",
+  "occurred_at": "2026-11-18T20:15:04Z",
+  "duration_ms": 5400,
+  "resource": {
+    "id": "series-42-episode-3",
+    "kind": "episode",
+    "title": "Example Series, episode 3",
+    "position_ms": 480012
+  },
+  "external_id": "pause-108"
+}' http://localhost:1040/api/v1/telemetry
+```
+
+Send a mined term using the same resource ID.
+
+```json
+{
+  "client": "miiru",
+  "kind": "term_mined",
+  "language": "ja",
+  "occurred_at": "2026-11-18T20:15:06Z",
+  "resource": {
+    "id": "series-42-episode-3",
+    "kind": "episode",
+    "title": "Example Series, episode 3",
+    "position_ms": 480012
+  },
+  "term": "進捗",
+  "external_id": "mined-980"
+}
+```
+
+A reading client can report active time with the same contract.
+
+```json
+{
+  "client": "reader_app",
+  "kind": "activity",
+  "occurred_at": "2026-11-18T21:00:00Z",
+  "duration_ms": 1200000,
+  "resource": {"id": "book-89", "kind": "book", "title": "Example Book"},
+  "external_id": "reading-session-55"
+}
+```
+
+Send the same `external_id` and payload when retrying after a timeout. Identical retries return 200 with the existing UUID. A different payload with the same account, client, and external ID returns 409. Keep IDs stable across retries and include an explicit `language` when the activity's language differs from the account preference.
+
+Share only what the learner expects to see in their dashboard and data export. Resource IDs can be opaque. Titles and terms are enough for most analyses. Keep tokens, local paths, and unnecessary personal content out of metadata.

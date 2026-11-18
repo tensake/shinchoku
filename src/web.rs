@@ -4,6 +4,7 @@ mod data;
 mod entries;
 mod manual;
 mod settings;
+mod telemetry;
 
 use std::net::SocketAddr;
 
@@ -30,6 +31,8 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/", get(data::dashboard))
         .route("/data", get(data::overview))
+        .route("/telemetry", get(telemetry::dashboard))
+        .route("/telemetry/{id}", get(telemetry::detail))
         .route(
             "/settings",
             get(|| async { Redirect::to("/settings/profile") }),
@@ -267,6 +270,11 @@ async fn shared(State(app): State<App>, Path(id): Path<Uuid>) -> UiResult<Html<S
 const DOCS: &[(&str, &str, &str)] = &[
     ("usage", "Usage", include_str!("../docs/guide.md")),
     ("api", "REST API", include_str!("../docs/api.md")),
+    (
+        "telemetry",
+        "Telemetry",
+        include_str!("../docs/telemetry.md"),
+    ),
     ("server", "Server setup", include_str!("../docs/server.md")),
 ];
 
