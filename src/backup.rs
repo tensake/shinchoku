@@ -20,7 +20,7 @@ use crate::{
     auth::{self, Profile},
     error::{Error, Result},
     learning::{self, Event, Metric},
-    progress,
+    progress, telemetry,
 };
 
 pub const THEMES: &[(&str, &str)] = &[
@@ -189,18 +189,42 @@ async fn export_rows(app: &App, user: Uuid, sender: &mpsc::Sender<ZipItem>) -> R
     write_json(sender, "metrics.json", &metrics).await?;
     write_json(sender, "removed-metrics.json", &removed).await?;
     write_json(sender, "sessions.json", &sessions).await?;
-    send(sender, ZipItem::Start("events.ndjson")).await?;
+    export_event_log(&mut tx, user, sender, "events.ndjson",
+        "SELECT * FROM events WHERE user_id = $1 AND ($2::timestamptz IS NULL OR (occurred_at, id) < ($2, $3))
+         ORDER BY occurred_at DESC, id DESC LIMIT 200",
+        |event: &Event| (event.occurred_at, event.id)).await?;
+    export_event_log(&mut tx, user, sender, "telemetry.ndjson",
+        "SELECT * FROM telemetry_events WHERE user_id = $1 AND ($2::timestamptz IS NULL OR (occurred_at, id) < ($2, $3))
+         ORDER BY occurred_at DESC, id DESC LIMIT 200",
+        |event: &telemetry::Event| (event.data.occurred_at, event.id)).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+async fn export_event_log<T>(
+    conn: &mut sqlx::PgConnection,
+    user: Uuid,
+    sender: &mpsc::Sender<ZipItem>,
+    filename: &'static str,
+    sql: &'static str,
+    key: impl Fn(&T) -> (DateTime<Utc>, Uuid),
+) -> Result<()>
+where
+    T: for<'row> FromRow<'row, sqlx::postgres::PgRow> + Send + Unpin + Serialize,
+{
+    send(sender, ZipItem::Start(filename)).await?;
     let mut cursor: Option<(DateTime<Utc>, Uuid)> = None;
     loop {
-        let events: Vec<Event> = sqlx::query_as(
-            "SELECT * FROM events WHERE user_id = $1 AND ($2::timestamptz IS NULL OR (occurred_at, id) < ($2, $3))
-             ORDER BY occurred_at DESC, id DESC LIMIT 200"
-        ).bind(user).bind(cursor.map(|(time, _)| time)).bind(cursor.map(|(_, id)| id))
-            .fetch_all(&mut *tx).await?;
+        let events: Vec<T> = sqlx::query_as(sql)
+            .bind(user)
+            .bind(cursor.map(|(time, _)| time))
+            .bind(cursor.map(|(_, id)| id))
+            .fetch_all(&mut *conn)
+            .await?;
         let Some(last) = events.last() else {
             break;
         };
-        cursor = Some((last.occurred_at, last.id));
+        cursor = Some(key(last));
         let mut data = Vec::new();
         for event in events {
             serde_json::to_writer(&mut data, &event).map_err(Error::internal)?;
@@ -208,7 +232,6 @@ async fn export_rows(app: &App, user: Uuid, sender: &mpsc::Sender<ZipItem>) -> R
         }
         send(sender, ZipItem::Data(data)).await?;
     }
-    tx.commit().await?;
     Ok(())
 }
 

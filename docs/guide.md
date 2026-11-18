@@ -14,7 +14,11 @@ Use **Settings** to change your display name, dashboard language, Japanese progr
 
 Public sharing is off by default. When enabled, anyone with `/share/{account_uuid}` can see your display name, dashboard language, and metric totals for that language, including custom metric labels. Disable sharing to withdraw the link. Account administrators can inspect private learning statistics.
 
-### Backups
+### Telemetry
+
+Open **Telemetry** to see recorded active time, pauses, and mined terms. Filter by client, event kind, language, or UTC date. Choose a client or resource for a narrower view and an event to see its details. Sources can send events using the [Telemetry API](/docs/telemetry).
+
+## Backups
 
 **Settings / Backup** exports and imports a versioned JSON file with display name, theme, language, and progress preset. Public sharing is managed separately on the Public sharing tab.
 
@@ -27,6 +31,7 @@ The account ZIP contains:
 | `metrics.json` | Standard and custom metric definitions |
 | `removed-metrics.json` | Custom metric keys blocked from being recreated |
 | `events.ndjson` | One JSON event per line, including timestamps, metadata, IDs, and source references |
+| `telemetry.ndjson` | Client activity events, including resource context and optional metadata |
 | `sessions.json` | Creation and expiration dates for the account's retained sessions |
 
 Credential hashes, session secrets, and infrastructure rate-limit records are operational security data and are excluded. ZIP files may contain private source metadata. The account export supports data portability. Operators are responsible for their own privacy notice, retention policy, and backups.

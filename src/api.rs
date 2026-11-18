@@ -21,7 +21,7 @@ use crate::{
     backup::{self, Settings},
     error::{Error, Result},
     learning::{self, EventUpdate, Filter, NewEvent, NewMetric, Pagination, SeriesMode},
-    progress,
+    progress, telemetry,
 };
 
 pub(crate) fn routes() -> Router<App> {
@@ -41,6 +41,12 @@ pub(crate) fn routes() -> Router<App> {
         .route(
             "/logs/{id}",
             get(get_by_id).patch(update_by_id).delete(delete_by_id),
+        )
+        .route("/telemetry", get(list_telemetry).post(add_telemetry))
+        .route("/telemetry/summary", get(telemetry_summary))
+        .route(
+            "/telemetry/{id}",
+            get(get_telemetry).delete(delete_telemetry),
         )
         .route("/metrics", get(metrics).post(create_metric))
         .route("/metrics/totals", get(totals))
@@ -252,6 +258,71 @@ async fn delete_by_id(
     identity.active()?;
     learning::delete_events(&app.db, identity.user.id, vec![id]).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn add_telemetry(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    value: Input<telemetry::Input>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    let (event, created) = telemetry::add(
+        &app.db,
+        identity.user.id,
+        &identity.user.language,
+        input(value)?,
+    )
+    .await?;
+    let status = if created {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok((status, Json(event)))
+}
+
+async fn list_telemetry(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    filter: Params<telemetry::Filter>,
+    pagination: Params<Pagination>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    let scope = params(filter)?.scope(false)?;
+    Ok(Json(
+        telemetry::list(&app.db, identity.user.id, &scope, params(pagination)?).await?,
+    ))
+}
+
+async fn get_telemetry(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    Path(id): Path<Uuid>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    Ok(Json(telemetry::get(&app.db, identity.user.id, id).await?))
+}
+
+async fn delete_telemetry(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
+    identity.active()?;
+    telemetry::delete(&app.db, identity.user.id, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn telemetry_summary(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    filter: Params<telemetry::Filter>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    let scope = params(filter)?.scope(true)?;
+    Ok(Json(
+        telemetry::summary(&app.db, identity.user.id, &scope).await?,
+    ))
 }
 
 async fn metrics(State(app): State<App>, Basic(identity): Basic) -> Result<impl IntoResponse> {

@@ -297,3 +297,9 @@ summary { cursor: pointer; font-weight: 600; }
   .history-scale, .history-dates { font-size: .67rem; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
+
+.telemetry-resource-filter { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 12px; }
+.telemetry-detail { display: grid; gap: 14px; }
+.telemetry-detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; }
+.telemetry-detail dt { color: var(--muted); }
+.telemetry-detail dd { margin: 0; overflow-wrap: anywhere; }

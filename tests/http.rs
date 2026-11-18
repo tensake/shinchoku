@@ -1393,3 +1393,339 @@ async fn checkpoints_replace_previous_totals_and_reconcile_opening_imports(db: P
     .await;
     assert_eq!(totals[0]["value"].as_f64(), Some(0.0));
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn telemetry_ingestion_insights_and_privacy(db: PgPool) {
+    let app = app(db).await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    let learner = create(&app, INITIAL.0, INITIAL.1).await;
+    let learner_id = learner["id"].as_str().unwrap();
+    change(&app, INITIAL, LEARNER.1).await;
+    let endpoint = "/api/v1/telemetry";
+    expect(
+        api(&app, Method::GET, endpoint, None, None).await,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+
+    let today = chrono::Utc::now().date_naive();
+    let earlier = today.pred_opt().unwrap();
+    let pause = json!({
+        "client": "miiru", "kind": "pause", "occurred_at": format!("{today}T10:00:00.1234567Z"),
+        "duration_ms": 5400, "external_id": "pause-1",
+        "resource": {"id":"example-3","kind":"episode","title":"Original title","position_ms":480012},
+        "metadata": {"reason":"manual"}
+    });
+    let event = json_body(
+        api(
+            &app,
+            Method::POST,
+            endpoint,
+            Some(LEARNER),
+            Some(pause.clone()),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let id = event["id"].as_str().unwrap();
+    assert_eq!(event["client"], "miiru");
+    assert_eq!(event["resource"]["position_ms"], 480012);
+    assert_eq!(event["language"], "ja");
+    assert_eq!(event["occurred_at"], format!("{today}T10:00:00.123456Z"));
+    let retry = json_body(
+        api(
+            &app,
+            Method::POST,
+            endpoint,
+            Some(LEARNER),
+            Some(pause.clone()),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(retry, event);
+    let mut different = pause;
+    different["duration_ms"] = json!(5401);
+    expect(
+        api(&app, Method::POST, endpoint, Some(LEARNER), Some(different)).await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+
+    let mut missing_term =
+        json!({"client":"miiru","kind":"term_mined","occurred_at":format!("{today}T11:00:00Z")});
+    expect(
+        api(
+            &app,
+            Method::POST,
+            endpoint,
+            Some(LEARNER),
+            Some(missing_term.clone()),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    missing_term["term"] = json!("進捗");
+    missing_term["resource"] =
+        json!({"id":"example-3","kind":"episode","title":"Example, episode 3"});
+    let mined = json_body(
+        api(
+            &app,
+            Method::POST,
+            endpoint,
+            Some(LEARNER),
+            Some(missing_term),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let mined_id = mined["id"].as_str().unwrap();
+
+    let resource = json!({"id":"example-3","kind":"episode","title":"Example, episode 3"});
+    let examples = [
+        json!({"client":"miiru","kind":"activity","duration_ms":120000,"occurred_at":format!("{today}T12:00:00Z"),"resource":resource}),
+        json!({"client":"reader_app","kind":"activity","duration_ms":60000,"occurred_at":format!("{earlier}T12:00:00Z"),
+               "external_id":"pause-1","resource":{"id":"example-3","kind":"book","title":"Example book"}}),
+        json!({"client":"miiru","kind":"reference_lookup","duration_ms":9000,"occurred_at":format!("{today}T13:00:00Z"),"resource":resource}),
+    ];
+    for data in examples {
+        expect(
+            api(&app, Method::POST, endpoint, Some(LEARNER), Some(data)).await,
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    expect(api(&app, Method::POST, endpoint, Some(LEARNER),
+        Some(json!({"client":"miiru","kind":"pause","duration_ms":-1,"occurred_at":format!("{today}T14:00:00Z")}))).await,
+        StatusCode::BAD_REQUEST).await;
+
+    let list_path = format!(
+        "{endpoint}?client=miiru&resource_id=example-3&resource_kind=episode&from={today}&max=2&offset=1"
+    );
+    let page = json_body(
+        api(&app, Method::GET, &list_path, Some(LEARNER), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(page["events"].as_array().unwrap().len(), 2);
+    assert_eq!(page["events"][0]["kind"], "activity");
+    assert_eq!(page["events"][1]["id"], mined_id);
+    assert_eq!(page["next_offset"], 3);
+    let prior = json_body(
+        api(
+            &app,
+            Method::GET,
+            &format!("{endpoint}?to={today}"),
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(prior["events"].as_array().unwrap().len(), 1);
+    assert_eq!(prior["events"][0]["client"], "reader_app");
+
+    let summary = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/telemetry/summary",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        summary["totals"],
+        json!({
+            "event_count":5,"active_ms":180000,"pause_count":1,"paused_ms":5400,"terms_mined":1
+        })
+    );
+    assert_eq!(summary["clients"].as_array().unwrap().len(), 2);
+    assert_eq!(summary["resources"].as_array().unwrap().len(), 2);
+    assert_eq!(summary["resources"][0]["title"], "Example, episode 3");
+    assert_eq!(summary["resources"][0]["event_count"], 4);
+    let resource_summary = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/telemetry/summary?client=miiru&kind=pause&resource_title=Original+title",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(resource_summary["totals"]["paused_ms"], 5400);
+    assert_eq!(resource_summary["totals"]["active_ms"], 0);
+
+    let event_path = format!("{endpoint}/{id}");
+    assert_eq!(
+        json_body(
+            api(&app, Method::GET, &event_path, Some(LEARNER), None).await,
+            StatusCode::OK
+        )
+        .await,
+        event
+    );
+    for method in [Method::GET, Method::DELETE] {
+        expect(
+            api(&app, method, &event_path, Some(ADMIN), None).await,
+            StatusCode::NOT_FOUND,
+        )
+        .await;
+    }
+    let admin_events = json_body(
+        api(&app, Method::GET, endpoint, Some(ADMIN), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(admin_events["events"], json!([]));
+    let metric = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/metrics/totals?metric=vocabulary",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(metric[0]["value"].as_f64(), Some(0.0));
+    expect(
+        api(
+            &app,
+            Method::PUT,
+            "/api/v1/me/sharing",
+            Some(LEARNER),
+            Some(json!({"public_share":true})),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let shared = expect(
+        api(
+            &app,
+            Method::GET,
+            &format!("/api/v1/public/{learner_id}"),
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(!String::from_utf8_lossy(&shared).contains("Example"));
+    let admin = expect(
+        api(
+            &app,
+            Method::GET,
+            &format!("/api/v1/admin/users/{learner_id}/stats"),
+            Some(ADMIN),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(!String::from_utf8_lossy(&admin).contains("Example"));
+
+    let exported = expect(
+        api(&app, Method::GET, "/api/v1/me/export", Some(LEARNER), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    let mut archive = zip::ZipArchive::new(Cursor::new(exported)).unwrap();
+    let mut ndjson = String::new();
+    archive
+        .by_name("telemetry.ndjson")
+        .unwrap()
+        .read_to_string(&mut ndjson)
+        .unwrap();
+    assert_eq!(ndjson.lines().count(), 5);
+    assert!(ndjson.contains("進捗") && ndjson.contains(id));
+
+    let signed_in = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        "username=learner&password=a+new+learner+password",
+        PEER,
+    )
+    .await;
+    let cookie = signed_in.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let dashboard = expect(
+        web(
+            &app,
+            Method::GET,
+            "/telemetry?client=miiru",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let dashboard = String::from_utf8(dashboard).unwrap();
+    assert!(dashboard.contains("Recorded activity") && dashboard.contains("Example, episode 3"));
+    assert!(dashboard.contains(&format!("/telemetry/{mined_id}")));
+    assert!(!dashboard.contains("Example book"));
+    let detail = expect(
+        web(
+            &app,
+            Method::GET,
+            &format!("/telemetry/{id}"),
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let detail = String::from_utf8(detail).unwrap();
+    assert!(
+        detail.contains("Position in resource")
+            && detail.contains("480012 ms")
+            && detail.contains("reason")
+    );
+    let docs = expect(
+        web(&app, Method::GET, "/docs/telemetry", None, None, "", PEER).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert!(String::from_utf8_lossy(&docs).contains("Recommended event kinds"));
+
+    expect(
+        api(&app, Method::DELETE, &event_path, Some(LEARNER), None).await,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    expect(
+        api(&app, Method::GET, &event_path, Some(LEARNER), None).await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+}

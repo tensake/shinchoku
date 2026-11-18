@@ -4,6 +4,7 @@ mod backup;
 mod error;
 mod learning;
 mod progress;
+mod telemetry;
 mod web;
 
 use std::{

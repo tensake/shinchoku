@@ -98,6 +98,8 @@ Each contribution equals its weight multiplied by the current amount divided by 
 
 ### Client integration
 
+The [Telemetry API](/docs/telemetry) records client activity, pauses, and mined terms alongside learning metrics.
+
 - **Anki** can use the compatibility alias to calculate progress from local deck counters. To log events, emit one vocabulary or kanji increment when an item first meets your learning criterion, using a stable source ID based on the item's durable identity. Send grammar completion as a percentage snapshot.
 - **Miiru** can send elapsed watching hours per finalized session. If mined cards are later counted by Anki, use a separate custom metric for mining activity so the same word is counted once toward vocabulary.
 - Persist the event UUID or source external ID alongside local records. Use the UUID for subsequent edits and deletions and the external ID for retries.
