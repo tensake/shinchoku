@@ -126,6 +126,7 @@ pub async fn add(
     let explicit_language = data.language.is_some();
     data.validate(default_language)?;
     let mut tx = db.begin().await?;
+    crate::private_logs::require_plaintext(&mut tx, user).await?;
     let event = sqlx::query_as::<_, Event>(
         "INSERT INTO telemetry_events
            (id, user_id, client, kind, language, occurred_at, duration_ms, resource, term, external_id, metadata)

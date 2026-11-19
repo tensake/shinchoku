@@ -22,7 +22,7 @@ use crate::{
     error::{Error, Result},
     immersion,
     learning::{self, EventUpdate, Filter, NewEvent, NewMetric, Pagination, SeriesMode},
-    progress, telemetry,
+    progress, reports, telemetry,
 };
 
 pub(crate) fn routes() -> Router<App> {
@@ -50,6 +50,11 @@ pub(crate) fn routes() -> Router<App> {
             "/telemetry/{id}",
             get(get_telemetry).delete(delete_telemetry),
         )
+        .route("/ingest", post(ingest))
+        .route("/private-logs", get(private_list).post(private_add))
+        .route("/private-logs/{id}", delete(private_delete))
+        .route("/reports/recap", get(recap))
+        .route("/reports/leaderboard", get(leaderboard))
         .route("/metrics", get(metrics).post(create_metric))
         .route("/metrics/totals", get(totals))
         .route("/metrics/daily", get(daily))
@@ -293,6 +298,108 @@ async fn list_telemetry(
     let scope = params(filter)?.scope(false)?;
     Ok(Json(
         telemetry::list(&app.db, identity.user.id, &scope, params(pagination)?).await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "type", content = "data", rename_all = "snake_case")]
+enum Upload {
+    Metric(learning::NewEvent),
+    Telemetry(telemetry::Input),
+    Private(crate::private_logs::Input),
+}
+
+async fn ingest(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    value: Input<Vec<Upload>>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    let batch = input(value)?;
+    if batch.is_empty() || batch.len() > 32 {
+        return Err(Error::bad("Upload between 1 and 32 records per batch"));
+    }
+    let user = identity.user;
+    let mut statuses = Vec::with_capacity(batch.len());
+    for entry in batch {
+        let result = match entry {
+            Upload::Metric(data) => learning::add_event(&app.db, user.id, &user.language, data)
+                .await
+                .map(|_| ()),
+            Upload::Telemetry(data) => telemetry::add(&app.db, user.id, &user.language, data)
+                .await
+                .map(|_| ()),
+            Upload::Private(data) => crate::private_logs::add(&app.db, user.id, data)
+                .await
+                .map(|_| ()),
+        };
+        statuses.push(result.map_or_else(|err| err.status.as_u16(), |_| StatusCode::OK.as_u16()));
+    }
+    Ok(Json(json!({"statuses": statuses})))
+}
+
+async fn private_list(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    pagination: Params<Pagination>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    Ok(Json(
+        crate::private_logs::list(&app.db, identity.user.id, params(pagination)?).await?,
+    ))
+}
+
+async fn private_add(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    value: Input<crate::private_logs::Input>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    let id = crate::private_logs::add(&app.db, identity.user.id, input(value)?).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))))
+}
+
+async fn private_delete(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode> {
+    identity.active()?;
+    crate::private_logs::delete(&app.db, identity.user.id, id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn recap(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    query: Params<reports::Query>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    Ok(Json(
+        reports::recap(
+            &app.db,
+            identity.user.id,
+            &identity.user.language,
+            params(query)?.period,
+        )
+        .await?,
+    ))
+}
+
+async fn leaderboard(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    query: Params<reports::Query>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    Ok(Json(
+        reports::board(
+            &app.db,
+            identity.user.id,
+            &identity.user.language,
+            params(query)?,
+        )
+        .await?,
     ))
 }
 

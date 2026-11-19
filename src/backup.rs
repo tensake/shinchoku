@@ -197,6 +197,17 @@ async fn export_rows(app: &App, user: Uuid, sender: &mpsc::Sender<ZipItem>) -> R
         "SELECT * FROM telemetry_events WHERE user_id = $1 AND ($2::timestamptz IS NULL OR (occurred_at, id) < ($2, $3))
          ORDER BY occurred_at DESC, id DESC LIMIT 200",
         |event: &telemetry::Event| (event.data.occurred_at, event.id)).await?;
+    export_event_log(
+        &mut tx,
+        user,
+        sender,
+        "private-logs.ndjson",
+        "SELECT id,external_id,nonce,ciphertext,created_at FROM private_logs
+         WHERE user_id = $1 AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3))
+         ORDER BY created_at DESC, id DESC LIMIT 200",
+        |record: &crate::private_logs::Record| (record.created_at, record.id),
+    )
+    .await?;
     tx.commit().await?;
     Ok(())
 }

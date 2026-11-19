@@ -39,6 +39,7 @@ pub struct Profile {
     pub language: String,
     pub progress_preset: String,
     pub public_share: bool,
+    pub private_logs_enabled: bool,
     pub created_at: DateTime<Utc>,
     #[serde(skip)]
     pub credential_version: i64,

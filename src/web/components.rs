@@ -57,6 +57,8 @@ pub fn shell(user: &Profile, page: &str, title: &str, content: impl IntoView) ->
             <nav class="nav" aria-label="Main navigation">
                 {nav_link("/", "layout-dashboard", "Dashboard", page == "dashboard")}
                 {nav_link("/data", "list", "Learning data", page == "data")}
+                {nav_link("/private-logs", "lock", "Private logs", page == "private-logs")}
+                {nav_link("/leaderboard", "chart-line", "Leaderboard", page == "leaderboard")}
                 {nav_link("/telemetry", "activity", "Telemetry", page == "telemetry")}
                 {nav_link("/settings/profile", "settings", "Settings", page == "settings")}
                 {user.is_admin.then(|| nav_link("/admin", "users", "Administration", page == "admin"))}

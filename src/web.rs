@@ -4,7 +4,9 @@ mod data;
 mod entries;
 mod forecast;
 mod immersion;
+mod leaderboard;
 mod manual;
+mod private_logs;
 mod settings;
 mod telemetry;
 
@@ -33,6 +35,34 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/", get(data::dashboard))
         .route("/data", get(data::overview))
+        .route(
+            "/private-logs",
+            get(private_logs::page).post(private_logs::mode),
+        )
+        .route(
+            "/private-logs/data",
+            get(private_logs::list).post(private_logs::add),
+        )
+        .route(
+            "/private-logs/data/{id}",
+            axum::routing::delete(private_logs::delete),
+        )
+        .route(
+            "/assets/private-logs.js",
+            get(|| async {
+                (
+                    [(
+                        header::CONTENT_TYPE,
+                        "application/javascript; charset=utf-8",
+                    )],
+                    include_str!("../assets/private-logs.js"),
+                )
+            }),
+        )
+        .route(
+            "/leaderboard",
+            get(leaderboard::page).post(leaderboard::update),
+        )
         .route("/telemetry", get(telemetry::dashboard))
         .route("/telemetry/immersion", get(immersion::dashboard))
         .route("/telemetry/mined", get(immersion::mining))

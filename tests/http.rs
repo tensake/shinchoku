@@ -1910,3 +1910,139 @@ async fn anime_immersion_search_and_reports(db: PgPool) {
     let data = String::from_utf8(data).unwrap();
     assert!(data.contains("JLPT study milestones") && data.contains("More history needed"));
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn private_ingest_and_report_participation(db: PgPool) {
+    let app = app(db.clone()).await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    let learner = create(&app, INITIAL.0, INITIAL.1).await;
+    change(&app, INITIAL, LEARNER.1).await;
+    let owner = learner["id"]
+        .as_str()
+        .unwrap()
+        .parse::<uuid::Uuid>()
+        .unwrap();
+
+    let started_at = chrono::Utc::now().to_rfc3339();
+    let metric = json!({"metric":"study_time","amount":0.5,"source":"anki",
+        "occurred_at":started_at,"external_id":"study"});
+    let mined = json!({"client":"miiru","kind":"term_mined","term":"進捗",
+        "occurred_at":started_at,"external_id":"mined"});
+    let batch = json!([{"type":"metric","data":metric},{"type":"telemetry","data":mined}]);
+    for _ in 0..2 {
+        let value = json_body(
+            api(
+                &app,
+                Method::POST,
+                "/api/v1/ingest",
+                Some(LEARNER),
+                Some(batch.clone()),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(value["statuses"], json!([200, 200]));
+    }
+    let recap = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/reports/recap?period=week",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(recap["mined"], 1);
+    assert_eq!(recap["metrics"][0]["amount"], 0.5);
+    let address = "/api/v1/reports/leaderboard?period=year&metric=study_time%3Ahours";
+    let hidden = json_body(
+        api(&app, Method::GET, address, Some(ADMIN), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(hidden["rows"], json!([]));
+    sqlx::query("UPDATE accounts SET leaderboard_opt_in=true WHERE id=$1")
+        .bind(owner)
+        .execute(&db)
+        .await
+        .unwrap();
+    let public = json_body(
+        api(&app, Method::GET, address, Some(ADMIN), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(public["rows"][0]["name"], "learner");
+    assert_eq!(public["rows"][0]["amount"], 0.5);
+
+    sqlx::query("UPDATE accounts SET private_logs_enabled=true WHERE id=$1")
+        .bind(owner)
+        .execute(&db)
+        .await
+        .unwrap();
+    let encrypted = json!({"version":1, "external_id":"private-test",
+        "nonce":STANDARD.encode([11;12]), "ciphertext":STANDARD.encode([19;48])});
+    let blocked = json_body(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/ingest",
+            Some(LEARNER),
+            Some(
+                json!([{"type":"metric","data":metric},{"type":"telemetry","data":mined},
+            {"type":"private","data":encrypted}]),
+            ),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(blocked["statuses"], json!([409, 409, 200]));
+    let vault = "/api/v1/private-logs";
+    let other = json_body(
+        api(&app, Method::GET, vault, Some(ADMIN), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(other, json!([]));
+    let own = json_body(
+        api(&app, Method::GET, vault, Some(LEARNER), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(own[0]["ciphertext"], encrypted["ciphertext"]);
+    let id = own[0]["id"].as_str().unwrap();
+    expect(
+        api(
+            &app,
+            Method::DELETE,
+            &format!("{vault}/{id}"),
+            Some(ADMIN),
+            None,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    sqlx::query("UPDATE accounts SET private_logs_enabled=false WHERE id=$1")
+        .bind(owner)
+        .execute(&db)
+        .await
+        .unwrap();
+    let after = json_body(
+        api(&app, Method::GET, vault, Some(LEARNER), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(own, after);
+    let still_public = json_body(
+        api(&app, Method::GET, address, Some(ADMIN), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(public["rows"], still_public["rows"]);
+}

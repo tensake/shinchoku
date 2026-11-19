@@ -118,3 +118,17 @@ Miiru sends the following versioned metadata. Use the exact `anime_key`, `sessio
 **Telemetry → Mined words** and `GET /api/v1/telemetry/mined` support pagination via `max` and `offset`. Pass `q` to search terms or sentences by substring. A query starting with `http://` or `https://` matches the stored source URL exactly. Encounter counts use exact subtitle tokens from later completed watches of other titles, so inflections and multi-word phrases can have incomplete coverage.
 
 Free-flow measures the share of viewed subtitle cues completed without a pause, rewind or mining action. It measures viewing behaviour. Rewatch numbers count completed sessions for the same episode key. Cast time uses the watched portion of speaker-labelled subtitle cues matched to unambiguous Japanese cast credits and is adjusted for playback speed. Speech style counts are ending-pattern matches.
+
+## Recaps and leaderboard
+
+`GET /api/v1/reports/recap` returns the signed-in learner's aggregate activity for `period=day|week|month|year`. Periods use UTC and weeks start on Monday. `GET /api/v1/reports/leaderboard` uses the same period names and accepts `metric`, for example `mined_words` or `study_time:hours`. Participation is off by default and can be changed on the Shinchoku Leaderboard page.
+
+`POST /api/v1/ingest` accepts up to 32 uploads using `{"type":"metric|telemetry|private","data":{...}}` per item. The ordered `statuses` array acknowledges individual items. Keep external IDs stable across retries.
+
+## Private logs
+
+Generate and save a separate encryption key from **Private logs**. Configure your uploading clients with it before enabling **Encrypt new logs**. Miiru and Anki read the 64 hex characters from `SHINCHOKU_PRIVATE_KEY` at startup. Turn off encrypted uploads in those clients by removing the key from their environments and restarting them.
+
+Encrypted records do not contribute to server-side reports or rankings. Existing records stay in their original format after either toggle. The owner can unlock ciphertext in the browser and export it as `private-logs.ndjson`. A server operator can still see upload timing and encrypted-record sizes. The user must trust the browser application served at their Shinchoku origin.
+
+The authenticated `POST /api/v1/private-logs` accepts an envelope with `version` set to 1, a stable opaque `external_id`, a base64 `nonce` of 12 bytes, and base64 `ciphertext` including the 16-byte AES-256-GCM tag. Associated data is UTF-8 `shinchoku-private-v1:<external_id>`. The application stores the envelope without the key.
