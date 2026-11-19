@@ -1,6 +1,7 @@
 mod api;
 mod auth;
 mod backup;
+mod client_credentials;
 mod error;
 mod immersion;
 mod learning;

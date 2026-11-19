@@ -125,10 +125,14 @@ Free-flow measures the share of viewed subtitle cues completed without a pause, 
 
 `POST /api/v1/ingest` accepts up to 32 uploads using `{"type":"metric|telemetry|private","data":{...}}` per item. The ordered `statuses` array acknowledges individual items. Keep external IDs stable across retries.
 
-## Private logs
+## Log encryption
 
-Generate and save a separate encryption key from **Private logs**. Configure your uploading clients with it before enabling **Encrypt new logs**. Miiru and Anki read the 64 hex characters from `SHINCHOKU_PRIVATE_KEY` at startup. Turn off encrypted uploads in those clients by removing the key from their environments and restarting them.
+Enable **Encrypt new logs** under **Settings → Data** and choose a new account password. Update Miiru and the Anki add-on to use it. The browser and both clients encrypt metric and telemetry records before they upload them. Existing entries keep their original format after either toggle. If you previously used a standalone encryption key, enter it once during setup to preserve access to your entries.
 
-Encrypted records do not contribute to server-side reports or rankings. Existing records stay in their original format after either toggle. The owner can unlock ciphertext in the browser and export it as `private-logs.ndjson`. A server operator can still see upload timing and encrypted-record sizes. The user must trust the browser application served at their Shinchoku origin.
+Sign in to Shinchoku as usual to read encrypted entries in **Learning data**. Change your account password under **Settings → Data** to keep access to existing entries. Keep a strong password somewhere safe. The server cannot recover the encryption key if you forget it. Client sign-in stays password-derived after you disable encryption, so previously encrypted records remain readable on your devices.
+
+Server-side reports, search, public totals, and leaderboards use readable records. A server operator can still see account identifiers, upload timing, and ciphertext sizes. The web app and its origin must be trusted to deliver the genuine client code. Backups include the encrypted records in `private-logs.ndjson`. Keep the database credentials metadata with your encrypted records when migrating the instance.
 
 The authenticated `POST /api/v1/private-logs` accepts an envelope with `version` set to 1, a stable opaque `external_id`, a base64 `nonce` of 12 bytes, and base64 `ciphertext` including the 16-byte AES-256-GCM tag. Associated data is UTF-8 `shinchoku-private-v1:<external_id>`. The application stores the envelope without the key.
+
+Updated clients first call `GET /api/v1/credentials?username=...` without Basic Auth. For a password-enrolled account it returns a base64-encoded 16-byte `salt`. Derive a 32-byte root with PBKDF2-HMAC-SHA256 (600,000 iterations) over the UTF-8 password. HMAC-SHA256 of `shinchoku-sign-in-v1` under the root yields the lowercase hex Basic credential, prefixed with `sk1.`. HMAC-SHA256 of `shinchoku-key-wrapping-v1` yields the AES-256-GCM wrapping key. Call `GET /api/v1/credentials/unlock` with the derived Basic credential to retrieve `salt`, `nonce`, `ciphertext`, and `enabled`. The wrapping associated data is UTF-8 `shinchoku-log-key-v1:<salt>`, including the padded base64 salt. Unwrapping returns the stable 32-byte log key. A null salt indicates legacy sign-in. Password-authenticated clients should send records as ciphertext only when `enabled` is true.

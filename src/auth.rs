@@ -40,6 +40,8 @@ pub struct Profile {
     pub progress_preset: String,
     pub public_share: bool,
     pub private_logs_enabled: bool,
+    #[serde(skip)]
+    pub client_salt: Option<String>,
     pub created_at: DateTime<Utc>,
     #[serde(skip)]
     pub credential_version: i64,
@@ -268,10 +270,15 @@ pub async fn authenticate(
     );
     let recovery_hash = account
         .as_ref()
-        .filter(|a| a.profile.is_admin && a.profile.username == ADMIN)
+        .filter(|a| {
+            a.profile.client_salt.is_none() && a.profile.is_admin && a.profile.username == ADMIN
+        })
         .and_then(|_| app.recovery_hash.clone());
+    let credential_matches_mode = account
+        .as_ref()
+        .is_some_and(|a| a.profile.client_salt.is_none() || is_client_credential(&password));
     let (valid, recovery) = tokio::task::spawn_blocking(move || {
-        let valid = verify(&password, &hash);
+        let valid = verify(&password, &hash) && credential_matches_mode;
         let recovery = !valid && recovery_hash.is_some_and(|hash| verify(&password, &hash));
         (valid, recovery)
     })
@@ -296,7 +303,21 @@ pub async fn authenticate(
     Err(Error::unauthorized())
 }
 
+pub(crate) fn is_client_credential(value: &str) -> bool {
+    value.strip_prefix("sk1.").is_some_and(|hex| {
+        hex.len() == 64
+            && hex
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    })
+}
+
 pub fn validate_password(password: &str) -> Result<()> {
+    if is_client_credential(password) {
+        return Err(Error::bad(
+            "Choose a password without the reserved sign-in format",
+        ));
+    }
     if !(12..=1024).contains(&password.len()) || password.chars().any(char::is_control) {
         return Err(Error::bad(
             "Use a password of 12 to 1024 bytes with no control characters",
@@ -370,6 +391,11 @@ pub async fn change_password(
     current: String,
     password: String,
 ) -> Result<()> {
+    if identity.user.client_salt.is_some() {
+        return Err(Error::conflict(
+            "Change your encryption password in Settings → Data",
+        ));
+    }
     validate_password(&password)?;
     if current.len() > 1024 {
         return Err(Error::bad("Current password must be at most 1024 bytes"));

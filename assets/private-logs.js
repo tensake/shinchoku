@@ -2,15 +2,13 @@
     const field = (id) => document.getElementById(id);
     const status = field("private-status");
     if (!status) return;
-    const keyInput = field("private-key");
-    const output = field("private-generated");
     const records = field("private-records");
     const save = field("private-save");
     const previous = field("private-prev");
     const next = field("private-next");
     const encoder = new TextEncoder();
     const decoder = new TextDecoder();
-    const endpoint = "/private-logs/data";
+    const endpoint = "/settings/data/encrypted-entries";
     const pageSize = 20;
     let key;
     let offset = 0;
@@ -51,7 +49,7 @@
                 data.textContent = JSON.stringify(value, null, 2);
             } catch {
                 label.textContent = "Could not decrypt this record · " + record.created_at;
-                data.textContent = "Use the key that was active when this record was saved.";
+                data.textContent = "This entry may have been saved with a different key.";
             }
             const remove = document.createElement("button");
             remove.type = "button";
@@ -86,31 +84,26 @@
         };
     }
 
-    field("private-generate").onclick = safe(() => {
-        const hex = Array.from(crypto.getRandomValues(new Uint8Array(32)),
-            (byte) => byte.toString(16).padStart(2, "0")).join("");
-        keyInput.value = hex;
-        output.textContent = hex;
-        output.hidden = false;
-    });
-
-    field("private-unlock").onclick = safe(async () => {
-        const hex = keyInput.value.trim();
-        if (!/^[0-9a-fA-F]{64}$/.test(hex)) throw new Error("Enter the 64-character encryption key.");
-        const bytes = Uint8Array.from(hex.match(/.{2}/g), (pair) => Number.parseInt(pair, 16));
-        key = await crypto.subtle.importKey("raw", bytes, "AES-GCM", false, ["encrypt", "decrypt"]);
-        keyInput.value = "";
-        output.hidden = true;
-        output.textContent = "";
+    const app = field("private-log-app");
+    safe(async () => {
+        if (app.dataset.enrolled !== "true") {
+            status.textContent = "Set up your account password in Settings → Data to open these entries.";
+            return;
+        }
+        key = await window.shinchokuLogKey(app.dataset.account);
+        if (!key) {
+            status.textContent = "Sign out and sign in again with your account password to open these entries.";
+            return;
+        }
         if (save) save.disabled = false;
         await showPage(0);
-    });
+    })();
 
     previous.onclick = safe(() => showPage(Math.max(0, offset - pageSize)));
     next.onclick = safe(() => showPage(offset + pageSize));
 
     if (save) field("private-add").onsubmit = safe(async () => {
-        if (!key) throw new Error("Unlock with your encryption key first.");
+        if (!key) throw new Error("Sign in to open your encrypted entries first.");
         const amount = field("private-amount").valueAsNumber;
         if (!Number.isFinite(amount) || amount < 0) throw new Error("Enter a valid amount.");
         const external_id = crypto.randomUUID();

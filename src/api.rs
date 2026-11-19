@@ -19,6 +19,7 @@ use crate::{
     App,
     auth::{self, Basic},
     backup::{self, Settings},
+    client_credentials,
     error::{Error, Result},
     immersion,
     learning::{self, EventUpdate, Filter, NewEvent, NewMetric, Pagination, SeriesMode},
@@ -28,6 +29,8 @@ use crate::{
 pub(crate) fn routes() -> Router<App> {
     Router::new()
         .route("/me", get(me))
+        .route("/credentials", get(client_credentials::mode))
+        .route("/credentials/unlock", get(client_credentials::unlock))
         .route("/me/password", post(password))
         .route("/me/settings", get(settings).put(update_settings))
         .route("/me/settings/export", get(settings_download))

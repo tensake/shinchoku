@@ -1,6 +1,6 @@
 # REST API v1
 
-The API uses JSON and HTTP Basic Auth with a UTF-8 username and password. Send `Authorization: Basic <base64(username:password)>` on every authenticated request. Use HTTPS for any remote instance. API access is tied to the account whose credentials are supplied. The public profile endpoint is available without credentials when the owner enables sharing.
+The API uses JSON and HTTP Basic Auth with a UTF-8 username and credential. Clients of accounts enrolled in password-based encryption derive the credential locally as described in [Telemetry](/docs/telemetry). Send `Authorization: Basic <base64(username:password)>` on every authenticated request. Use HTTPS for any remote instance. API access is tied to the account whose credentials are supplied. The public profile endpoint is available without credentials when the owner enables sharing.
 
 `curl -u learner` prompts for a password. To record two and a half hours of watching:
 

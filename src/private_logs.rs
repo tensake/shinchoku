@@ -6,9 +6,9 @@ use uuid::Uuid;
 
 use crate::error::{Error, Result};
 
-pub async fn enabled(db: &PgPool, user: Uuid) -> Result<bool> {
+pub async fn has_entries(db: &PgPool, user: Uuid) -> Result<bool> {
     Ok(
-        sqlx::query_scalar("SELECT private_logs_enabled FROM accounts WHERE id=$1")
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM private_logs WHERE user_id=$1)")
             .bind(user)
             .fetch_one(db)
             .await?,

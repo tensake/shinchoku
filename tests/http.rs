@@ -1979,11 +1979,100 @@ async fn private_ingest_and_report_participation(db: PgPool) {
     assert_eq!(public["rows"][0]["name"], "learner");
     assert_eq!(public["rows"][0]["amount"], 0.5);
 
-    sqlx::query("UPDATE accounts SET private_logs_enabled=true WHERE id=$1")
-        .bind(owner)
-        .execute(&db)
+    let login = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        "username=learner&password=a+new+learner+password",
+        PEER,
+    )
+    .await;
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let settings = expect(
+        web(
+            &app,
+            Method::GET,
+            "/settings/data",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let settings = String::from_utf8(settings).unwrap();
+    assert!(settings.contains("Encrypt new logs"));
+    assert!(!settings.contains(">Private logs</"));
+    assert!(!settings.contains("id=\"private-add\""));
+    let credentials_path = "/settings/data/encryption/credentials";
+    let salt = STANDARD.encode([16; 16]);
+    let enrollment = json!({
+        "salt": salt, "nonce": STANDARD.encode([12; 12]), "ciphertext": STANDARD.encode([48; 48]),
+        "credential": format!("sk1.{}", "ef".repeat(32)), "current_credential": LEARNER.1,
+        "enable": true,
+    });
+    let enroll = app
+        .clone()
+        .oneshot(
+            request(Method::POST, credentials_path, PEER)
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::COOKIE, cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(enrollment.to_string()))
+                .unwrap(),
+        )
         .await
         .unwrap();
+    assert_eq!(enroll.status(), StatusCode::OK);
+    let password = enrollment["credential"].as_str().unwrap();
+    let protected = ("learner", password);
+    let cookie = enroll.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    expect(
+        api(&app, Method::GET, "/api/v1/me", Some(LEARNER), None).await,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    let mode = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/credentials?username=learner",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(mode["salt"], salt);
+    let wrapped = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/credentials/unlock",
+            Some(protected),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(wrapped["ciphertext"], enrollment["ciphertext"]);
+    assert_eq!(wrapped["enabled"], true);
     let encrypted = json!({"version":1, "external_id":"private-test",
         "nonce":STANDARD.encode([11;12]), "ciphertext":STANDARD.encode([19;48])});
     let blocked = json_body(
@@ -1991,7 +2080,7 @@ async fn private_ingest_and_report_participation(db: PgPool) {
             &app,
             Method::POST,
             "/api/v1/ingest",
-            Some(LEARNER),
+            Some(protected),
             Some(
                 json!([{"type":"metric","data":metric},{"type":"telemetry","data":mined},
             {"type":"private","data":encrypted}]),
@@ -2002,15 +2091,15 @@ async fn private_ingest_and_report_participation(db: PgPool) {
     )
     .await;
     assert_eq!(blocked["statuses"], json!([409, 409, 200]));
-    let vault = "/api/v1/private-logs";
+    let encrypted_endpoint = "/api/v1/private-logs";
     let other = json_body(
-        api(&app, Method::GET, vault, Some(ADMIN), None).await,
+        api(&app, Method::GET, encrypted_endpoint, Some(ADMIN), None).await,
         StatusCode::OK,
     )
     .await;
     assert_eq!(other, json!([]));
     let own = json_body(
-        api(&app, Method::GET, vault, Some(LEARNER), None).await,
+        api(&app, Method::GET, encrypted_endpoint, Some(protected), None).await,
         StatusCode::OK,
     )
     .await;
@@ -2020,7 +2109,7 @@ async fn private_ingest_and_report_participation(db: PgPool) {
         api(
             &app,
             Method::DELETE,
-            &format!("{vault}/{id}"),
+            &format!("{encrypted_endpoint}/{id}"),
             Some(ADMIN),
             None,
         )
@@ -2028,13 +2117,30 @@ async fn private_ingest_and_report_participation(db: PgPool) {
         StatusCode::NOT_FOUND,
     )
     .await;
-    sqlx::query("UPDATE accounts SET private_logs_enabled=false WHERE id=$1")
-        .bind(owner)
-        .execute(&db)
-        .await
-        .unwrap();
+    expect(
+        web(
+            &app,
+            Method::POST,
+            "/settings/data/encryption",
+            Some(cookie),
+            Some(ORIGIN),
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::SEE_OTHER,
+    )
+    .await;
+    let overview = expect(
+        web(&app, Method::GET, "/data", Some(cookie), None, "", PEER).await,
+        StatusCode::OK,
+    )
+    .await;
+    let overview = String::from_utf8(overview).unwrap();
+    assert!(overview.contains("Encrypted entries"));
+    assert!(!overview.contains("Encrypt new logs"));
     let after = json_body(
-        api(&app, Method::GET, vault, Some(LEARNER), None).await,
+        api(&app, Method::GET, encrypted_endpoint, Some(protected), None).await,
         StatusCode::OK,
     )
     .await;

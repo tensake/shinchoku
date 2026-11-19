@@ -1,24 +1,23 @@
 use axum::{
     Form, Json,
+    extract::ConnectInfo,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
 use leptos::prelude::*;
 use serde::Deserialize;
 use serde_json::json;
+use std::net::SocketAddr;
 use uuid::Uuid;
 
-use super::{
-    UiResult,
-    components::{heading, shell},
-    guard,
-};
+use super::{UiResult, with_cookie};
 use crate::{
     App,
-    auth::{Identity, Web},
+    auth::{self, Identity, Web},
+    client_credentials,
     error::{Error, Result},
-    learning::{self, Pagination},
+    learning::{Metric, Pagination},
     private_logs,
 };
 
@@ -28,68 +27,72 @@ fn active(identity: Option<Identity>) -> Result<Identity> {
     Ok(identity)
 }
 
-pub async fn page(State(app): State<App>, Web(identity): Web) -> UiResult<Response> {
-    let identity = match guard(identity, false) {
-        Ok(identity) => identity,
-        Err(redirect) => return Ok(redirect.into_response()),
-    };
-    let user = identity.user;
-    let (enabled, metrics) = tokio::try_join!(
-        private_logs::enabled(&app.db, user.id),
-        learning::metrics(&app.db, user.id),
-    )?;
-    let metric_options = metrics
-        .into_iter()
-        .map(|metric| {
-            view! { <option value=metric.key>{metric.label}</option> }
-        })
-        .collect_view();
-    let body = view! {
-        {heading("Private logs", "Encrypt new records on your device before uploading them. Keep the encryption key somewhere safe.")}
-        <section class="panel padded">
-            <h2>"Privacy mode"</h2>
-            <p>"Changing the checkbox affects new records. Existing records stay in their original format. Encrypted activity is available here and in your encrypted export."</p>
-            <p class="muted">"Private records stay out of the dashboard, forecasts and leaderboard. Miiru and the Anki add-on need the same key to upload private records."</p>
-            <form method="post" action="/private-logs">
-                <label class="checkbox"><input type="checkbox" name="enabled" value="true" checked=enabled />"Encrypt new logs"</label>
+pub fn preference(user: &crate::auth::Profile, has_entries: bool) -> impl IntoView + use<> {
+    let enabled = user.private_logs_enabled;
+    let enrolled = user.client_salt.is_some();
+    view! {
+        <section class="settings-data-section" id="log-encryption" data-enrolled=enrolled.to_string()>
+            <h3>"Log encryption"</h3>
+            <p class="muted">"Encrypt new metric and telemetry entries on your device. Existing entries keep their original format. Reports and leaderboards use readable entries."</p>
+            <form id="encryption-mode" method="post" action="/settings/data/encryption">
+                <label class="checkbox"><input id="encryption-enabled" type="checkbox" name="enabled" value="true" checked=enabled />"Encrypt new logs"</label>
                 <button type="submit" class="button">"Save preference"</button>
             </form>
-        </section>
-        <div id="private-log-app">
-            <section class="panel padded">
-                <h2>"Unlock your records"</h2>
-                <p class="muted">"Use the same key on each device. The server cannot recover it. Generate a key when setting up your first device."</p>
-                <label>"64-character encryption key"<input id="private-key" type="password" autocomplete="off" spellcheck="false" maxlength="64" /></label>
-                <div class="pagination">
-                    <button type="button" id="private-generate" class="button">"Generate and show key"</button>
-                    <button type="button" id="private-unlock" class="button">"Unlock"</button>
-                </div>
-                <output id="private-generated" hidden></output>
-                <p id="private-status" role="status"></p>
-            </section>
-            {enabled.then(|| view! {
-                <section class="panel padded">
-                    <h2>"Add encrypted metric entry"</h2>
-                    <form id="private-add">
-                        <label>"Metric"<select id="private-metric">{metric_options}</select></label>
-                        <label>"Amount"<input id="private-amount" type="number" min="0" step="any" required /></label>
-                        <label>"Note"<input id="private-note" type="text" maxlength="2000" /></label>
-                        <button type="submit" class="button" disabled id="private-save">"Encrypt and save"</button>
-                    </form>
-                </section>
+            {enrolled.then(|| view! {
+                <button type="button" id="encryption-change-password" class="button">"Change account password"</button>
             })}
-            <section class="panel padded">
-                <h2>"Encrypted records"</h2>
-                <div id="private-records"></div>
-                <nav class="pagination" aria-label="Encrypted log pages">
-                    <button type="button" id="private-prev" class="button" disabled>"Previous"</button>
-                    <button type="button" id="private-next" class="button" disabled>"Next"</button>
-                </nav>
-            </section>
-        </div>
-        <script src="/assets/private-logs.js"></script>
-    };
-    Ok(shell(&user, "private-logs", "Private logs", body).into_response())
+            {(!enrolled && (enabled || has_entries)).then(|| view! {
+                <button type="button" id="encryption-upgrade" class="button">"Set up password-based encryption"</button>
+            })}
+            <form id="encryption-setup" hidden>
+                <p>"Choose a new account password. Use it to sign in to Shinchoku, Miiru, and Anki. Keep a copy somewhere safe so you can recover your encrypted logs."</p>
+                <label>"Current password"<input id="encryption-current" type="password" autocomplete="current-password" maxlength="1024" required /></label>
+                <label>"New password"<input id="encryption-password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></label>
+                <label>"Confirm new password"<input id="encryption-confirm" type="password" autocomplete="new-password" required /></label>
+                {(!enrolled && has_entries).then(|| view! {
+                    <label>"Previous encryption key"<input id="encryption-legacy" type="password" autocomplete="off" minlength="64" maxlength="64" required /></label>
+                })}
+                <button type="submit" class="button">"Save account password"</button>
+            </form>
+            <p id="encryption-status" role="status"></p>
+        </section>
+    }
+}
+
+pub fn encrypted_entries(
+    metrics: Option<&[Metric]>,
+    user: &crate::auth::Profile,
+) -> impl IntoView + use<> {
+    let id = user.id.to_string();
+    let enrolled = user.client_salt.is_some();
+    let metric_options = metrics.map(|metrics| {
+        metrics
+            .iter()
+            .map(|metric| {
+                view! { <option value=metric.key.clone()>{metric.label.clone()}</option> }
+            })
+            .collect_view()
+    });
+    view! {
+        <section class="panel padded" id="private-log-app" data-account=id data-enrolled=enrolled.to_string()>
+            <h3>"Encrypted entries"</h3>
+            <p id="private-status" role="status"></p>
+            {metric_options.map(|options| view! {
+                <form id="private-add">
+                    <label>"Metric"<select id="private-metric">{options}</select></label>
+                    <label>"Amount"<input id="private-amount" type="number" min="0" step="any" required /></label>
+                    <label>"Note"<input id="private-note" type="text" maxlength="2000" /></label>
+                    <button type="submit" class="button" disabled id="private-save">"Add encrypted entry"</button>
+                </form>
+            })}
+            <div id="private-records"></div>
+            <nav class="pagination" aria-label="Encrypted entry pages">
+                <button type="button" id="private-prev" class="button" disabled>"Previous"</button>
+                <button type="button" id="private-next" class="button" disabled>"Next"</button>
+            </nav>
+        </section>
+        <script defer src="/assets/private-logs.js"></script>
+    }
 }
 
 #[derive(Deserialize)]
@@ -104,8 +107,44 @@ pub async fn mode(
     Form(form): Form<Mode>,
 ) -> UiResult<Response> {
     let identity = active(identity)?;
+    if form.enabled && identity.user.client_salt.is_none() {
+        return Err(Error::bad("Set up password-based encryption first").into());
+    }
     private_logs::set_enabled(&app.db, identity.user.id, form.enabled).await?;
-    Ok(Redirect::to("/private-logs").into_response())
+    Ok(Redirect::to("/settings/data?saved=true#log-encryption").into_response())
+}
+
+pub async fn unlock(
+    State(app): State<App>,
+    Web(identity): Web,
+) -> Result<Json<client_credentials::WrappedKey>> {
+    let identity = active(identity)?;
+    Ok(Json(
+        client_credentials::wrapped_key(&app, identity.user.id).await?,
+    ))
+}
+
+pub async fn configure(
+    State(app): State<App>,
+    Web(identity): Web,
+    peer: ConnectInfo<SocketAddr>,
+    headers: HeaderMap,
+    Json(input): Json<client_credentials::Configure>,
+) -> UiResult<Response> {
+    let identity = active(identity)?;
+    let current = input
+        .current_credential
+        .clone()
+        .ok_or_else(Error::unauthorized)?;
+    let ip = auth::request_ip(&app, &headers, Some(&peer))?;
+    let verified = auth::authenticate(&app, ip, &identity.user.username, current).await?;
+    verified.active()?;
+    if verified.user.credential_version != identity.user.credential_version {
+        return Err(Error::unauthorized().into());
+    }
+    let updated = client_credentials::configure(&app, &identity, input).await?;
+    let cookie = auth::create_session(&app, &updated).await?;
+    with_cookie(Json(json!({ "id": updated.user.id })), cookie)
 }
 
 pub async fn list(

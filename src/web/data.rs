@@ -278,6 +278,9 @@ pub async fn overview(
     let offset = logs.offset;
     let previous = (offset > 0).then(|| query.link((offset - logs.max).max(0)));
     let next = logs.next_offset.map(|next| query.link(next));
+    let has_encrypted = crate::private_logs::has_entries(&app.db, user.id).await?;
+    let encrypted = (user.private_logs_enabled || has_encrypted)
+        .then(|| super::private_logs::encrypted_entries(None, &user));
     let listing = event_table(logs.logs, &totals);
     let forecasts =
         super::forecast::panel(&app.db, user.id, &user.language, key, query.target).await?;
@@ -326,6 +329,7 @@ pub async fn overview(
                 </nav>
             })}
         </section>
+        {encrypted}
     };
     Ok(shell(&user, "data", "Learning data", body).into_response())
 }
