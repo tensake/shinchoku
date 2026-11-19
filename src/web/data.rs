@@ -162,6 +162,7 @@ const HISTORY_RANGES: [u64; 5] = [7, 30, 90, 180, 365];
 
 #[derive(Deserialize)]
 pub struct OverviewQuery {
+    target: Option<rust_decimal::Decimal>,
     chart_metric: Option<String>,
     days: Option<u64>,
     metric: Option<String>,
@@ -278,6 +279,8 @@ pub async fn overview(
     let previous = (offset > 0).then(|| query.link((offset - logs.max).max(0)));
     let next = logs.next_offset.map(|next| query.link(next));
     let listing = event_table(logs.logs, &totals);
+    let forecasts =
+        super::forecast::panel(&app.db, user.id, &user.language, key, query.target).await?;
     let body = view! {
         {heading("Learning data", "Browse your metrics and the events that contribute to them.")}
         <section class="panel chart-card">
@@ -296,6 +299,7 @@ pub async fn overview(
             </div>
             {charts::history(series)}
         </section>
+        {forecasts}
         <section class="panel padded">
             <form class="filter-grid" method="get" action="/data">
                 <input type="hidden" name="chart_metric" value=key.to_owned() />

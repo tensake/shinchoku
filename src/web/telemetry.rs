@@ -108,6 +108,10 @@ pub async fn dashboard(
     });
     let body = view! {
         {heading("Telemetry", "Explore activity recorded by your learning clients.")}
+        <nav class="pagination" aria-label="Telemetry reports">
+            <a class="button" href="/telemetry/immersion">"Anime immersion"</a>
+            <a class="button" href="/telemetry/mined">"Mined words"</a>
+        </nav>
         <section class="panel padded">
             <form class="filter-grid" method="get" action="/telemetry">
                 <label>"Client"<input name="client" maxlength="64" value=filter.client.clone().unwrap_or_default() /></label>
@@ -118,6 +122,9 @@ pub async fn dashboard(
                 {filter.resource_id.clone().map(|value| view! { <input type="hidden" name="resource_id" value=value /> })}
                 {filter.resource_title.clone().map(|value| view! { <input type="hidden" name="resource_title" value=value /> })}
                 {filter.resource_kind.clone().map(|value| view! { <input type="hidden" name="resource_kind" value=value /> })}
+                <label>"Anime key"<input name="anime_key" value=filter.anime_key.clone().unwrap_or_default() /></label>
+                <label>"Session ID"<input name="session_id" value=filter.session_id.clone().unwrap_or_default() /></label>
+                <label>"Genre"<input name="genre" value=filter.genre.clone().unwrap_or_default() /></label>
                 <button class="button" type="submit">"Filter"</button>
                 <a href="/telemetry">"Reset filters"</a>
             </form>

@@ -2,6 +2,7 @@ mod api;
 mod auth;
 mod backup;
 mod error;
+mod immersion;
 mod learning;
 mod progress;
 mod telemetry;

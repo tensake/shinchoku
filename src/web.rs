@@ -2,6 +2,8 @@ mod charts;
 mod components;
 mod data;
 mod entries;
+mod forecast;
+mod immersion;
 mod manual;
 mod settings;
 mod telemetry;
@@ -32,6 +34,8 @@ pub fn routes() -> Router<App> {
         .route("/", get(data::dashboard))
         .route("/data", get(data::overview))
         .route("/telemetry", get(telemetry::dashboard))
+        .route("/telemetry/immersion", get(immersion::dashboard))
+        .route("/telemetry/mined", get(immersion::mining))
         .route("/telemetry/{id}", get(telemetry::detail))
         .route(
             "/settings",

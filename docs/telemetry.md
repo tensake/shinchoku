@@ -101,3 +101,20 @@ A reading client can report active time with the same contract.
 Send the same `external_id` and payload when retrying after a timeout. Identical retries return 200 with the existing UUID. A different payload with the same account, client, and external ID returns 409. Keep IDs stable across retries and include an explicit `language` when the activity's language differs from the account preference.
 
 Share only what the learner expects to see in their dashboard and data export. Resource IDs can be opaque. Titles and terms are enough for most analyses. Keep tokens, local paths, and unnecessary personal content out of metadata.
+
+## Miiru anime immersion
+
+**Telemetry → Anime immersion** shows completed watches, weekly and monthly free-flow viewing, vocabulary and pause trends by anime, kanji exposure, speech markers, attributed dialogue, and mining by local hour. **Learning data** shows vocabulary and kanji milestones for JLPT study alongside forecasts for specific metric targets.
+
+Miiru sends the following versioned metadata. Use the exact `anime_key`, `session_id`, and `genre` filters on telemetry list and summary. These filters match events carrying the corresponding fields.
+
+| Event | Metadata |
+| --- | --- |
+| `episode_started`, `episode_finished` | Shared `session_id`, `anime_key`, `anime_title`, `episode_key`, optional season/episode and AniList ID/genres, media duration in milliseconds, local start hour, and playback settings at the boundary. The finish also includes observed playback speed durations, subtitle counts and matched voice-actor dialogue time. |
+| `episode_terms`, `episode_kanji` | The same session and episode keys, plus a chunk of exact token or character occurrence counts in `counts`. Send each chunk once with its own stable external ID. |
+| `term_mined` | Term in the top-level field. Metadata can include anime, sentence, exact source URL and local capture hour. |
+| `anki_retention` | Episode key, remembered answers and total graded review answers after the card was mined. Analytics use the latest snapshot for each episode. |
+
+**Telemetry → Mined words** and `GET /api/v1/telemetry/mined` support pagination via `max` and `offset`. Pass `q` to search terms or sentences by substring. A query starting with `http://` or `https://` matches the stored source URL exactly. Encounter counts use exact subtitle tokens from later completed watches of other titles, so inflections and multi-word phrases can have incomplete coverage.
+
+Free-flow measures the share of viewed subtitle cues completed without a pause, rewind or mining action. It measures viewing behaviour. Rewatch numbers count completed sessions for the same episode key. Cast time uses the watched portion of speaker-labelled subtitle cues matched to unambiguous Japanese cast credits and is adjusted for playback speed. Speech style counts are ending-pattern matches.

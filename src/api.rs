@@ -20,6 +20,7 @@ use crate::{
     auth::{self, Basic},
     backup::{self, Settings},
     error::{Error, Result},
+    immersion,
     learning::{self, EventUpdate, Filter, NewEvent, NewMetric, Pagination, SeriesMode},
     progress, telemetry,
 };
@@ -44,6 +45,7 @@ pub(crate) fn routes() -> Router<App> {
         )
         .route("/telemetry", get(list_telemetry).post(add_telemetry))
         .route("/telemetry/summary", get(telemetry_summary))
+        .route("/telemetry/mined", get(mined_terms))
         .route(
             "/telemetry/{id}",
             get(get_telemetry).delete(delete_telemetry),
@@ -291,6 +293,17 @@ async fn list_telemetry(
     let scope = params(filter)?.scope(false)?;
     Ok(Json(
         telemetry::list(&app.db, identity.user.id, &scope, params(pagination)?).await?,
+    ))
+}
+
+async fn mined_terms(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    search: Params<immersion::MiningSearch>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    Ok(Json(
+        immersion::mining(&app.db, identity.user.id, params(search)?).await?,
     ))
 }
 

@@ -1729,3 +1729,152 @@ async fn telemetry_ingestion_insights_and_privacy(db: PgPool) {
     )
     .await;
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn anime_immersion_search_and_reports(db: PgPool) {
+    let app = app(db).await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    let date = chrono::Utc::now().date_naive();
+    let source = "http://127.0.0.1:3000/?torrent=abc&file=1&t=3000";
+    let resource = json!({"id":"abc:1","kind":"video","title":"Episode 1","position_ms":3000});
+    let mined = json!({"client":"miiru","kind":"term_mined","language":"ja",
+        "occurred_at":format!("{date}T01:00:00Z"),"term":"進捗","resource":resource,
+        "metadata":{"version":1,"anime_key":"first","anime_title":"First",
+            "sentence":"進捗を聞かせてください。","source_url":source,"local_hour":19}
+    });
+    let mut legacy = mined.clone();
+    legacy.as_object_mut().unwrap().remove("metadata");
+    let mut episode = json!({"client":"miiru","kind":"episode_finished","language":"ja",
+        "occurred_at":format!("{date}T02:00:00Z"),"external_id":"watch-1","resource":resource,
+        "metadata":{"anime_key":"second","anime_title":"Second","episode":1,"episode_key":"second:1",
+            "session_id":"session-1","genres":["Drama"],
+            "observation":{"active_ms":900000,"pauses":3,"viewed_cues":5,"uninterrupted_cues":4,
+                "known_words":6,"content_words":10,"style_cues":{"polite":2}},
+            "voice_actors":[{"id":12,"name":"Sample Actor","dialogue_ms":14400}]}
+    });
+    let first = episode.clone();
+    episode["external_id"] = json!("watch-2");
+    episode["occurred_at"] = json!(format!("{date}T03:00:00Z"));
+    episode["metadata"]["session_id"] = json!("session-2");
+    for data in [
+        legacy,
+        mined,
+        first,
+        episode,
+        json!({"client":"miiru","kind":"episode_terms","occurred_at":format!("{date}T02:01:00Z"),
+            "metadata":{"anime_key":"second","counts":{"進捗":3}}}),
+        json!({"client":"miiru","kind":"episode_kanji","occurred_at":format!("{date}T02:01:00Z"),
+            "metadata":{"anime_key":"second","counts":{"進":4,"捗":3}}}),
+        json!({"client":"miiru","kind":"activity","duration_ms":360000,"occurred_at":format!("{date}T02:10:00Z"),
+            "metadata":{"anime_key":"second","local_hour":19}}),
+        json!({"client":"miiru","kind":"anki_retention","occurred_at":format!("{date}T04:00:00Z"),
+            "metadata":{"anime_key":"second","episode_key":"second:1","remembered":9,"reviews":10}}),
+    ] {
+        expect(
+            api(
+                &app,
+                Method::POST,
+                "/api/v1/telemetry",
+                Some(ADMIN),
+                Some(data),
+            )
+            .await,
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    for query in [
+        "".into(),
+        serde_urlencoded::to_string([("q", source)]).unwrap(),
+        serde_urlencoded::to_string([("q", "聞かせて")]).unwrap(),
+    ] {
+        let response = json_body(
+            api(
+                &app,
+                Method::GET,
+                &format!("/api/v1/telemetry/mined?{query}"),
+                Some(ADMIN),
+                None,
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        let rows = response["events"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["metadata"]["source_url"], source);
+        assert_eq!(rows[0]["later_encounters"], 3);
+        assert_eq!(rows[0]["later_titles"], 1);
+    }
+    let result = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/telemetry?anime_key=second&session_id=session-2&genre=Drama",
+            Some(ADMIN),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["events"].as_array().unwrap().len(), 1);
+    let login = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        "username=admin&password=a+new+admin+password",
+        PEER,
+    )
+    .await;
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let page = expect(
+        web(
+            &app,
+            Method::GET,
+            "/telemetry/immersion?anime=second&period=month",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let page = String::from_utf8(page).unwrap();
+    for detail in [
+        "80%",
+        "Rewatch 1",
+        "Sample Actor",
+        "90% (9/10 reviews)",
+        "進",
+        "19:00",
+    ] {
+        assert!(page.contains(detail), "Missing {detail}");
+    }
+    let data = expect(
+        web(
+            &app,
+            Method::GET,
+            "/data?chart_metric=vocabulary&target=200",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let data = String::from_utf8(data).unwrap();
+    assert!(data.contains("JLPT study milestones") && data.contains("More history needed"));
+}
