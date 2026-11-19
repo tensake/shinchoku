@@ -106,7 +106,6 @@ pub struct Episode {
     pub occurred_at: DateTime<Utc>,
     pub metadata: Value,
     pub watch_number: i64,
-    pub retention: Option<Value>,
 }
 
 #[derive(FromRow)]
@@ -129,6 +128,15 @@ pub struct Hour {
     pub mined: i64,
 }
 
+#[derive(FromRow)]
+pub struct Retention {
+    pub metadata: Value,
+    pub remembered: i64,
+    pub reviews: i64,
+    pub total_remembered: i64,
+    pub total_reviews: i64,
+}
+
 pub struct Report {
     pub titles: Vec<(String, String)>,
     pub episodes: Vec<Episode>,
@@ -137,7 +145,7 @@ pub struct Report {
     pub styles: Vec<Tally>,
     pub actors: Vec<Tally>,
     pub hours: Vec<Hour>,
-    pub retention: (i64, i64),
+    pub retention: Vec<Retention>,
 }
 
 const REPORT_SQL: &str = "
@@ -175,7 +183,7 @@ pub async fn report(db: &PgPool, user: Uuid, scope: &Scope) -> Result<Report> {
     let anime = scope.anime.as_deref().filter(|key| !key.is_empty());
     let titles = sqlx::query_as::<_, (String, String)>(
         "SELECT metadata->>'anime_key', max(metadata->>'anime_title') AS title
-        FROM telemetry_events WHERE user_id = $1 AND client = 'miiru' AND kind = 'episode_finished'
+        FROM telemetry_events WHERE user_id = $1 AND client = 'miiru' AND kind IN ('episode_finished', 'anki_retention')
         AND metadata->>'anime_key' IS NOT NULL AND metadata->>'anime_title' IS NOT NULL
         GROUP BY metadata->>'anime_key' ORDER BY title LIMIT 500",
     )
@@ -191,12 +199,7 @@ pub async fn report(db: &PgPool, user: Uuid, scope: &Scope) -> Result<Report> {
             AND metadata->>'episode_key' IS NOT NULL
             AND ($2::text IS NULL OR metadata->>'anime_key' = $2)
         )
-        SELECT id, occurred_at, metadata, watch_number, (
-            SELECT r.metadata FROM telemetry_events r
-            WHERE r.user_id = $1 AND r.client = 'miiru' AND r.kind = 'anki_retention'
-            AND r.metadata->>'episode_key' = finishes.metadata->>'episode_key'
-            ORDER BY r.occurred_at DESC, r.id DESC LIMIT 1
-        ) AS retention
+        SELECT id, occurred_at, metadata, watch_number
         FROM finishes ORDER BY occurred_at DESC, id DESC LIMIT 100",
     )
     .bind(user)
@@ -241,19 +244,28 @@ pub async fn report(db: &PgPool, user: Uuid, scope: &Scope) -> Result<Report> {
         AND ($2::text IS NULL OR metadata->>'anime_key' = $2) AND occurred_at >= now() - interval '90 days'
         GROUP BY label ORDER BY (metadata->>'local_hour')::integer",
     ).bind(user).bind(anime).fetch_all(db);
-    let retention = sqlx::query_as::<_, (i64, i64)>(
+    let retention = sqlx::query_as::<_, Retention>(
         "WITH latest AS (
-            SELECT DISTINCT ON (metadata->>'episode_key') metadata
+            SELECT DISTINCT ON (metadata->>'episode_key') metadata, occurred_at
             FROM telemetry_events WHERE user_id = $1 AND client = 'miiru' AND kind = 'anki_retention'
             AND ($2::text IS NULL OR metadata->>'anime_key' = $2) AND metadata->>'episode_key' IS NOT NULL
             ORDER BY metadata->>'episode_key', occurred_at DESC, id DESC
+        ), observations AS (
+            SELECT metadata, occurred_at,
+                (CASE WHEN jsonb_typeof(metadata->'remembered') = 'number'
+                    THEN least(1000000000, greatest(0, (metadata->>'remembered')::numeric)) ELSE 0 END)::bigint
+                    AS remembered,
+                (CASE WHEN jsonb_typeof(metadata->'reviews') = 'number'
+                    THEN least(1000000000, greatest(0, (metadata->>'reviews')::numeric)) ELSE 0 END)::bigint
+                    AS reviews
+            FROM latest
         )
-        SELECT coalesce(sum(CASE WHEN jsonb_typeof(metadata->'remembered') = 'number'
-            THEN least(1000000000, greatest(0, (metadata->>'remembered')::numeric)) ELSE 0 END), 0)::bigint,
-            coalesce(sum(CASE WHEN jsonb_typeof(metadata->'reviews') = 'number'
-            THEN least(1000000000, greatest(0, (metadata->>'reviews')::numeric)) ELSE 0 END), 0)::bigint
-        FROM latest",
-    ).bind(user).bind(anime).fetch_one(db);
+        SELECT metadata, least(remembered, reviews) AS remembered, reviews,
+            (sum(least(remembered, reviews)) OVER ())::bigint AS total_remembered,
+            (sum(reviews) OVER ())::bigint AS total_reviews
+        FROM observations WHERE reviews > 0
+        ORDER BY occurred_at DESC, metadata->>'episode_key' LIMIT 100",
+    ).bind(user).bind(anime).fetch_all(db);
     let (titles, episodes, trend, kanji, styles, actors, hours, retention) = tokio::try_join!(
         async { Ok::<_, Error>(titles.await?) },
         async { Ok::<_, Error>(episodes.await?) },

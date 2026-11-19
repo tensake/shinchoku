@@ -13,7 +13,7 @@ use super::{
 use crate::{
     App,
     auth::Web,
-    immersion::{self, Bucket, Episode, Tally},
+    immersion::{self, Bucket, Episode, Retention, Tally},
 };
 
 fn number(metadata: &Value, path: &str) -> Option<f64> {
@@ -64,7 +64,7 @@ pub async fn dashboard(
         });
     }
     let saturation = ordered.then(|| saturation(&episodes));
-    let (remembered, reviews) = report.retention;
+
     let body = view! {
         {heading("Anime immersion", "Explore what you watched, what you encountered, and how you watched it.")}
         <section class="panel padded">
@@ -78,21 +78,21 @@ pub async fn dashboard(
                 <a href="/telemetry/mined">"Search mined words"</a>
             </form>
         </section>
-        {empty.then(|| view! { <p class="empty">"Finish an episode in Miiru with Shinchoku telemetry enabled to start this report."</p> })}
+        {empty.then(|| view! { <p class="empty">"No completed watches in this view."</p> })}
         {free_flow(report.trend)}
         {saturation}
         <section class="panel">
             <div class="section-heading"><div>
                 <h2>{if ordered { "Vocabulary and pauses across episodes" } else { "Recent completed watches" }}</h2>
-                <p>"Subtitle word coverage uses reviewed Anki headwords at the time of viewing. Anki retention uses later review answers for cards mined from the episode."</p>
-                <p>{if reviews > 0 { format!("Anki retention across these titles · {} ({remembered}/{reviews} reviews)", percentage(remembered as f64, reviews as f64)) } else { "Sync Anki retention from Miiru to populate review results.".into() }}</p>
+                <p>"Subtitle word coverage uses reviewed Anki headwords at the time of viewing."</p>
             </div></div>
             <div class="table-wrap"><table>
                 <thead><tr><th>"Episode"</th><th>"Watch"</th><th>"Completed (UTC)"</th><th>"Free-flow"</th>
-                    <th>"Unfamiliar words"</th><th>"Pauses per hour"</th><th>"Anki retention"</th></tr></thead>
+                    <th>"Unfamiliar words"</th><th>"Pauses per hour"</th></tr></thead>
                 <tbody>{episodes.into_iter().map(episode_row).collect_view()}</tbody>
             </table></div>
         </section>
+        {anki_retention(report.retention)}
         <section class="panel padded">
             <h2>"Kanji seen in subtitles"</h2>
             <p class="muted">"Lighter tiles mark more frequent characters. Hover or focus a tile for its count."</p>
@@ -224,16 +224,6 @@ fn episode_row(episode: Episode) -> impl IntoView {
                 total - known
             )
         });
-    let retention = episode.retention.and_then(|data| {
-        let remembered = number(&data, "/remembered")?;
-        let reviews = number(&data, "/reviews")?;
-        (reviews > 0.0).then(|| {
-            format!(
-                "{} ({remembered:.0}/{reviews:.0})",
-                percentage(remembered, reviews)
-            )
-        })
-    });
     view! {
         <tr>
             <th scope="row"><a href=link>{title}</a></th>
@@ -241,8 +231,43 @@ fn episode_row(episode: Episode) -> impl IntoView {
             <td><a href=session_link>{episode.occurred_at.format("%d %b %Y").to_string()}</a></td>
             <td>{flow}</td><td>{unknown}</td>
             <td>{if hours > 0.0 { format!("{:.1} ({pauses:.0})", pauses / hours) } else { "—".into() }}</td>
-            <td>{retention.unwrap_or_else(|| "—".into())}</td>
         </tr>
+    }
+}
+
+fn anki_retention(snapshots: Vec<Retention>) -> impl IntoView {
+    let totals = snapshots.first().map(|row| {
+        let (remembered, reviews) = (row.total_remembered, row.total_reviews);
+        format!(
+            "{} ({remembered}/{reviews} reviews)",
+            percentage(remembered as f64, reviews as f64)
+        )
+    });
+    let rows = snapshots
+        .into_iter()
+        .map(|row| {
+            let anime = row.metadata["anime_title"].as_str().unwrap_or("Anime");
+            let title = row.metadata["episode"].as_u64().map_or_else(
+                || anime.to_owned(),
+                |episode| format!("{anime} · Episode {episode}"),
+            );
+            let score = percentage(row.remembered as f64, row.reviews as f64);
+            view! { <tr><th scope="row">{title}</th><td>{score}</td><td>{row.reviews}</td></tr> }
+        })
+        .collect_view();
+    view! {
+        <section class="panel">
+            <div class="section-heading"><div><h2>"Anki retention"</h2>
+                <p>"Graded review answers after the card was mined. Use Sync Anki retention in Miiru to refresh this report."</p></div>
+                {totals.clone().map(|totals| view! { <strong>{totals}</strong> })}
+            </div>
+            {totals.is_some().then(|| view! {
+                <div class="table-wrap"><table>
+                    <thead><tr><th>"Episode"</th><th>"Remembered"</th><th>"Reviews"</th></tr></thead>
+                    <tbody>{rows}</tbody>
+                </table></div>
+            })}
+        </section>
     }
 }
 

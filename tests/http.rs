@@ -1861,6 +1861,38 @@ async fn anime_immersion_search_and_reports(db: PgPool) {
     ] {
         assert!(page.contains(detail), "Missing {detail}");
     }
+    expect(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/telemetry",
+            Some(ADMIN),
+            Some(json!({
+                "client":"miiru","kind":"anki_retention","occurred_at":format!("{date}T04:00:00Z"),
+                "metadata":{"anime_key":"older","anime_title":"Older anime","episode":7,
+                    "episode_key":"older:7","remembered":3,"reviews":4}
+            })),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let older = expect(
+        web(
+            &app,
+            Method::GET,
+            "/telemetry/immersion?anime=older",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let older = String::from_utf8(older).unwrap();
+    assert!(older.contains("Older anime · Episode 7") && older.contains("75% (3/4 reviews)"));
     let data = expect(
         web(
             &app,
