@@ -2,7 +2,11 @@ mod charts;
 mod components;
 mod data;
 mod entries;
+mod forecast;
+mod immersion;
+mod leaderboard;
 mod manual;
+mod private_logs;
 mod settings;
 mod telemetry;
 
@@ -31,7 +35,54 @@ pub fn routes() -> Router<App> {
     Router::new()
         .route("/", get(data::dashboard))
         .route("/data", get(data::overview))
+        .route(
+            "/private-logs",
+            get(|| async { Redirect::to("/settings/data#log-encryption") }),
+        )
+        .route("/settings/data/encryption", post(private_logs::mode))
+        .route(
+            "/settings/data/encryption/credentials",
+            get(private_logs::unlock).post(private_logs::configure),
+        )
+        .route(
+            "/assets/log-credentials.js",
+            get(|| async {
+                (
+                    [(
+                        header::CONTENT_TYPE,
+                        "application/javascript; charset=utf-8",
+                    )],
+                    include_str!("../assets/log-credentials.js"),
+                )
+            }),
+        )
+        .route(
+            "/settings/data/encrypted-entries",
+            get(private_logs::list).post(private_logs::add),
+        )
+        .route(
+            "/settings/data/encrypted-entries/{id}",
+            axum::routing::delete(private_logs::delete),
+        )
+        .route(
+            "/assets/private-logs.js",
+            get(|| async {
+                (
+                    [(
+                        header::CONTENT_TYPE,
+                        "application/javascript; charset=utf-8",
+                    )],
+                    include_str!("../assets/private-logs.js"),
+                )
+            }),
+        )
+        .route(
+            "/leaderboard",
+            get(leaderboard::page).post(leaderboard::update),
+        )
         .route("/telemetry", get(telemetry::dashboard))
+        .route("/telemetry/immersion", get(immersion::dashboard))
+        .route("/telemetry/mined", get(immersion::mining))
         .route("/telemetry/{id}", get(telemetry::detail))
         .route(
             "/settings",
@@ -171,11 +222,13 @@ fn login_page(message: Option<String>, changed: bool) -> Html<String> {
                 <h1>"Sign in"</h1>
                 {changed.then(|| view! { <p class="notice" role="status">"Password updated. Sign in with your new password."</p> })}
                 {message.map(|message| view! { <p class="notice error" role="alert">{message}</p> })}
-                <form class="stack form" action="/login" method="post">
+                <form id="login-form" class="stack form" action="/login" method="post">
                     <label>"Username"<input name="username" autocomplete="username" maxlength="40" required /></label>
-                    <label>"Password"<input name="password" type="password" autocomplete="current-password" maxlength="1024" required /></label>
+                    <label>"Password"<input id="login-password" type="password" autocomplete="current-password" maxlength="1024" required /></label>
                     <button class="button primary" type="submit">"Sign in"{icon("arrow-right")}</button>
                 </form>
+                <p id="login-status" role="alert"></p>
+                <noscript>"Enable JavaScript to sign in."</noscript>
                 <a class="login-docs" href="/docs">"Documentation"</a>
             </section>
         </main>
@@ -215,6 +268,9 @@ async fn sign_in(
 ) -> UiResult<Response> {
     auth::check_origin(&app, &headers, true)?;
     let ip = auth::request_ip(&app, &headers, Some(&peer))?;
+    let json = headers
+        .get(header::ACCEPT)
+        .is_some_and(|value| value == "application/json");
     let identity = match auth::authenticate(&app, ip, &form.username, form.password).await {
         Ok(identity) => identity,
         Err(error)
@@ -237,7 +293,17 @@ async fn sign_in(
     } else {
         "/settings/password"
     };
-    with_cookie(Redirect::to(path), cookie)
+    if json {
+        with_cookie(
+            axum::Json(serde_json::json!({
+                "next": path,
+                "id": identity.user.id,
+            })),
+            cookie,
+        )
+    } else {
+        with_cookie(Redirect::to(path), cookie)
+    }
 }
 
 async fn sign_out(State(app): State<App>, headers: HeaderMap) -> UiResult<Response> {

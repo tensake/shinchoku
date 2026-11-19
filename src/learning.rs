@@ -351,6 +351,7 @@ pub async fn add_event(
     let language = language(data.language.as_deref().unwrap_or(default_language))?;
     let occurred_at = data.occurred_at.map(validate_timestamp).transpose()?;
     let mut tx = db.begin().await?;
+    crate::private_logs::require_plaintext(&mut tx, user).await?;
     lock_metric(&mut tx, user, &data.metric).await?;
     let existing = sqlx::query_as::<_, Metric>(
         "SELECT key, label, unit, kind FROM metrics WHERE user_id = $1 AND key = $2",

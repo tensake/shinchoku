@@ -16,6 +16,7 @@ pub fn frame(title: &str, theme: &str, body: impl IntoView) -> Html<String> {
                 <title>{format!("{title} | Shinchoku")}</title>
                 <link rel="stylesheet" href="/assets/style.css" />
                 <script src="/assets/ui.js"></script>
+                <script defer src="/assets/log-credentials.js"></script>
             </head>
             <body>{body}</body>
         </html>
@@ -57,6 +58,7 @@ pub fn shell(user: &Profile, page: &str, title: &str, content: impl IntoView) ->
             <nav class="nav" aria-label="Main navigation">
                 {nav_link("/", "layout-dashboard", "Dashboard", page == "dashboard")}
                 {nav_link("/data", "list", "Learning data", page == "data")}
+                {nav_link("/leaderboard", "chart-line", "Leaderboard", page == "leaderboard")}
                 {nav_link("/telemetry", "activity", "Telemetry", page == "telemetry")}
                 {nav_link("/settings/profile", "settings", "Settings", page == "settings")}
                 {user.is_admin.then(|| nav_link("/admin", "users", "Administration", page == "admin"))}

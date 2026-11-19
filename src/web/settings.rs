@@ -16,7 +16,7 @@ use super::{
     entries::{self, EntryFilters},
     guard,
     manual::{self, ManualEntry},
-    with_cookie,
+    private_logs, with_cookie,
 };
 use crate::{
     App,
@@ -116,6 +116,11 @@ fn settings_page(
         "profile" => profile_form(user).into_any(),
         "appearance" => appearance_form(user).into_any(),
         "sharing" => sharing_form(user).into_any(),
+        "password" if user.client_salt.is_some() => view! {
+            <p>"Change your account password from Log encryption."</p>
+            <a class="button" href="/settings/data#log-encryption">"Open Log encryption"</a>
+        }
+        .into_any(),
         "password" => password_form(user, false, message).into_any(),
         "data" => data_content.ok_or_else(Error::missing)?,
         _ => backup_forms().into_any(),
@@ -182,15 +187,22 @@ async fn data_page(
     let mut conn = app.db.acquire().await.map_err(Error::from)?;
     let removed = learning::removed_metrics(&mut conn, user.id).await?;
     let status = error.as_ref().map_or(StatusCode::OK, |error| error.status);
-    let form = manual::form(
-        &metrics,
-        entry,
-        error.as_ref().map(|error| error.message.as_str()),
-    );
+    let encrypted = user.private_logs_enabled;
+    let has_encrypted = crate::private_logs::has_entries(&app.db, user.id).await?;
+    let error_message = error.as_ref().map(|error| error.message.as_str());
+    let form = (!encrypted).then(|| manual::form(&metrics, entry, error_message));
+    let manual_encrypted = encrypted.then(|| private_logs::encrypted_entries(Some(&metrics), user));
     drop(conn);
     let events = events.await?;
     let browser = entries::browser(&metrics, filters, events, deleted);
-    let content = view! { {form}{browser}{data_form(metrics, removed)} }.into_any();
+    let content = view! {
+        {private_logs::preference(user, has_encrypted)}
+        {encrypted.then_some(error_message).flatten().map(|message| view! { <p role="alert">{message}</p> })}
+        {form}
+        {manual_encrypted}
+        {browser}
+        {data_form(metrics, removed)}
+    }.into_any();
     let html = settings_page(user, "data", saved, None, Some(content))?;
     Ok((status, html).into_response())
 }

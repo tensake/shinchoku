@@ -101,3 +101,38 @@ A reading client can report active time with the same contract.
 Send the same `external_id` and payload when retrying after a timeout. Identical retries return 200 with the existing UUID. A different payload with the same account, client, and external ID returns 409. Keep IDs stable across retries and include an explicit `language` when the activity's language differs from the account preference.
 
 Share only what the learner expects to see in their dashboard and data export. Resource IDs can be opaque. Titles and terms are enough for most analyses. Keep tokens, local paths, and unnecessary personal content out of metadata.
+
+## Miiru anime immersion
+
+**Telemetry → Anime immersion** shows completed watches, weekly and monthly free-flow viewing, vocabulary and pause trends by anime, kanji exposure, speech markers, attributed dialogue, and mining by local hour. **Learning data** shows vocabulary and kanji milestones for JLPT study alongside forecasts for specific metric targets.
+
+Miiru sends the following versioned metadata. Use the exact `anime_key`, `session_id`, and `genre` filters on telemetry list and summary. These filters match events carrying the corresponding fields.
+
+| Event | Metadata |
+| --- | --- |
+| `episode_started`, `episode_finished` | Shared `session_id`, `anime_key`, `anime_title`, `episode_key`, optional season/episode and AniList ID/genres, media duration in milliseconds, local start hour, and playback settings at the boundary. The finish also includes observed playback speed durations, subtitle counts and matched voice-actor dialogue time. |
+| `episode_terms`, `episode_kanji` | The same session and episode keys, plus a chunk of exact token or character occurrence counts in `counts`. Send each chunk once with its own stable external ID. |
+| `term_mined` | Term in the top-level field. Metadata can include anime, sentence, exact source URL and local capture hour. |
+| `anki_retention` | Episode key, remembered answers and total graded review answers after the card was mined. Analytics use the latest snapshot for each episode. |
+
+**Telemetry → Mined words** and `GET /api/v1/telemetry/mined` support pagination via `max` and `offset`. Pass `q` to search terms or sentences by substring. A query starting with `http://` or `https://` matches the stored source URL exactly. Encounter counts use exact subtitle tokens from later completed watches of other titles, so inflections and multi-word phrases can have incomplete coverage.
+
+Free-flow measures the share of viewed subtitle cues completed without a pause, rewind or mining action. It measures viewing behaviour. Rewatch numbers count completed sessions for the same episode key. Cast time uses the watched portion of speaker-labelled subtitle cues matched to unambiguous Japanese cast credits and is adjusted for playback speed. Speech style counts are ending-pattern matches.
+
+## Recaps and leaderboard
+
+`GET /api/v1/reports/recap` returns the signed-in learner's aggregate activity for `period=day|week|month|year`. Periods use UTC and weeks start on Monday. `GET /api/v1/reports/leaderboard` uses the same period names and accepts `metric`, for example `mined_words` or `study_time:hours`. Participation is off by default and can be changed on the Shinchoku Leaderboard page.
+
+`POST /api/v1/ingest` accepts up to 32 uploads using `{"type":"metric|telemetry|private","data":{...}}` per item. The ordered `statuses` array acknowledges individual items. Keep external IDs stable across retries.
+
+## Log encryption
+
+Enable **Encrypt new logs** under **Settings → Data** and choose a new account password. Update Miiru and the Anki add-on to use it. The browser and both clients encrypt metric and telemetry records before they upload them. Existing entries keep their original format after either toggle. If you previously used a standalone encryption key, enter it once during setup to preserve access to your entries.
+
+Sign in to Shinchoku as usual to read encrypted entries in **Learning data**. Change your account password under **Settings → Data** to keep access to existing entries. Keep a strong password somewhere safe. The server cannot recover the encryption key if you forget it. Client sign-in stays password-derived after you disable encryption, so previously encrypted records remain readable on your devices.
+
+Server-side reports, search, public totals, and leaderboards use readable records. A server operator can still see account identifiers, upload timing, and ciphertext sizes. The web app and its origin must be trusted to deliver the genuine client code. Backups include the encrypted records in `private-logs.ndjson`. Keep the database credentials metadata with your encrypted records when migrating the instance.
+
+The authenticated `POST /api/v1/private-logs` accepts an envelope with `version` set to 1, a stable opaque `external_id`, a base64 `nonce` of 12 bytes, and base64 `ciphertext` including the 16-byte AES-256-GCM tag. Associated data is UTF-8 `shinchoku-private-v1:<external_id>`. The application stores the envelope without the key.
+
+Updated clients first call `GET /api/v1/credentials?username=...` without Basic Auth. For a password-enrolled account it returns a base64-encoded 16-byte `salt`. Derive a 32-byte root with PBKDF2-HMAC-SHA256 (600,000 iterations) over the UTF-8 password. HMAC-SHA256 of `shinchoku-sign-in-v1` under the root yields the lowercase hex Basic credential, prefixed with `sk1.`. HMAC-SHA256 of `shinchoku-key-wrapping-v1` yields the AES-256-GCM wrapping key. Call `GET /api/v1/credentials/unlock` with the derived Basic credential to retrieve `salt`, `nonce`, `ciphertext`, and `enabled`. The wrapping associated data is UTF-8 `shinchoku-log-key-v1:<salt>`, including the padded base64 salt. Unwrapping returns the stable 32-byte log key. A null salt indicates legacy sign-in. Password-authenticated clients should send records as ciphertext only when `enabled` is true.

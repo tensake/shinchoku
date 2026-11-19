@@ -303,3 +303,36 @@ summary { cursor: pointer; font-weight: 600; }
 .telemetry-detail dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 6px 16px; }
 .telemetry-detail dt { color: var(--muted); }
 .telemetry-detail dd { margin: 0; overflow-wrap: anywhere; }
+
+.immersion-bars, .kanji-grid {
+    list-style: none;
+    padding: 0;
+}
+.immersion-bars li {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(3rem, 1fr) minmax(5rem, auto);
+    gap: .75rem;
+    align-items: center;
+    margin-block: .3rem;
+    font-variant-numeric: tabular-nums;
+}
+.immersion-bars meter { width: 100%; }
+.kanji-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(2.55rem, 1fr));
+    gap: .3rem;
+}
+.kanji-grid li {
+    padding: .45rem .15rem;
+    border-radius: .25rem;
+    font-size: 1.2rem;
+    text-align: center;
+    background: hsl(204 24% var(--kanji-lightness));
+    color: hsl(204 25% clamp(2%, (51% - var(--kanji-lightness)) * 100, 98%));
+}
+.immersion-tally div {
+    display: flex;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-block: .25rem;
+}

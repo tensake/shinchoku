@@ -126,6 +126,7 @@ pub async fn add(
     let explicit_language = data.language.is_some();
     data.validate(default_language)?;
     let mut tx = db.begin().await?;
+    crate::private_logs::require_plaintext(&mut tx, user).await?;
     let event = sqlx::query_as::<_, Event>(
         "INSERT INTO telemetry_events
            (id, user_id, client, kind, language, occurred_at, duration_ms, resource, term, external_id, metadata)
@@ -187,6 +188,9 @@ pub struct Filter {
     pub resource_id: Option<String>,
     pub resource_title: Option<String>,
     pub resource_kind: Option<String>,
+    pub anime_key: Option<String>,
+    pub session_id: Option<String>,
+    pub genre: Option<String>,
 }
 
 pub struct Scope {
@@ -206,6 +210,9 @@ impl Filter {
             &mut self.resource_id,
             &mut self.resource_title,
             &mut self.resource_kind,
+            &mut self.anime_key,
+            &mut self.session_id,
+            &mut self.genre,
         ] {
             if value.as_ref().is_some_and(String::is_empty) {
                 *value = None;
@@ -248,6 +255,15 @@ impl Filter {
         if let Some(title) = &self.resource_title {
             check_text(title, 300, "Resource title")?;
         }
+        for (value, limit, field) in [
+            (&self.anime_key, 600, "Anime key"),
+            (&self.session_id, 64, "Session ID"),
+            (&self.genre, 80, "Genre"),
+        ] {
+            if let Some(value) = value {
+                check_text(value, limit, field)?;
+            }
+        }
         self.language = date_filter.language;
         self.from = date_filter.from.map(|date| date.to_string());
         self.to = date_filter.to.map(|date| date.to_string());
@@ -278,6 +294,9 @@ impl Scope {
             (" AND resource->>'id' = ", &self.filter.resource_id),
             (" AND resource->>'title' = ", &self.filter.resource_title),
             (" AND resource->>'kind' = ", &self.filter.resource_kind),
+            (" AND metadata->>'anime_key' = ", &self.filter.anime_key),
+            (" AND metadata->>'session_id' = ", &self.filter.session_id),
+            (" AND (metadata->'genres') ? ", &self.filter.genre),
         ] {
             if let Some(value) = value {
                 query.push(condition).push_bind(value.clone());

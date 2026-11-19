@@ -1729,3 +1729,426 @@ async fn telemetry_ingestion_insights_and_privacy(db: PgPool) {
     )
     .await;
 }
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn anime_immersion_search_and_reports(db: PgPool) {
+    let app = app(db).await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    let date = chrono::Utc::now().date_naive();
+    let source = "http://127.0.0.1:3000/?torrent=abc&file=1&t=3000";
+    let resource = json!({"id":"abc:1","kind":"video","title":"Episode 1","position_ms":3000});
+    let mined = json!({"client":"miiru","kind":"term_mined","language":"ja",
+        "occurred_at":format!("{date}T01:00:00Z"),"term":"進捗","resource":resource,
+        "metadata":{"version":1,"anime_key":"first","anime_title":"First",
+            "sentence":"進捗を聞かせてください。","source_url":source,"local_hour":19}
+    });
+    let mut legacy = mined.clone();
+    legacy.as_object_mut().unwrap().remove("metadata");
+    let mut episode = json!({"client":"miiru","kind":"episode_finished","language":"ja",
+        "occurred_at":format!("{date}T02:00:00Z"),"external_id":"watch-1","resource":resource,
+        "metadata":{"anime_key":"second","anime_title":"Second","episode":1,"episode_key":"second:1",
+            "session_id":"session-1","genres":["Drama"],
+            "observation":{"active_ms":900000,"pauses":3,"viewed_cues":5,"uninterrupted_cues":4,
+                "known_words":6,"content_words":10,"style_cues":{"polite":2}},
+            "voice_actors":[{"id":12,"name":"Sample Actor","dialogue_ms":14400}]}
+    });
+    let first = episode.clone();
+    episode["external_id"] = json!("watch-2");
+    episode["occurred_at"] = json!(format!("{date}T03:00:00Z"));
+    episode["metadata"]["session_id"] = json!("session-2");
+    for data in [
+        legacy,
+        mined,
+        first,
+        episode,
+        json!({"client":"miiru","kind":"episode_terms","occurred_at":format!("{date}T02:01:00Z"),
+            "metadata":{"anime_key":"second","counts":{"進捗":3}}}),
+        json!({"client":"miiru","kind":"episode_kanji","occurred_at":format!("{date}T02:01:00Z"),
+            "metadata":{"anime_key":"second","counts":{"進":4,"捗":3}}}),
+        json!({"client":"miiru","kind":"activity","duration_ms":360000,"occurred_at":format!("{date}T02:10:00Z"),
+            "metadata":{"anime_key":"second","local_hour":19}}),
+        json!({"client":"miiru","kind":"anki_retention","occurred_at":format!("{date}T04:00:00Z"),
+            "metadata":{"anime_key":"second","episode_key":"second:1","remembered":9,"reviews":10}}),
+    ] {
+        expect(
+            api(
+                &app,
+                Method::POST,
+                "/api/v1/telemetry",
+                Some(ADMIN),
+                Some(data),
+            )
+            .await,
+            StatusCode::CREATED,
+        )
+        .await;
+    }
+    for query in [
+        "".into(),
+        serde_urlencoded::to_string([("q", source)]).unwrap(),
+        serde_urlencoded::to_string([("q", "聞かせて")]).unwrap(),
+    ] {
+        let response = json_body(
+            api(
+                &app,
+                Method::GET,
+                &format!("/api/v1/telemetry/mined?{query}"),
+                Some(ADMIN),
+                None,
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        let rows = response["events"].as_array().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["metadata"]["source_url"], source);
+        assert_eq!(rows[0]["later_encounters"], 3);
+        assert_eq!(rows[0]["later_titles"], 1);
+    }
+    let result = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/telemetry?anime_key=second&session_id=session-2&genre=Drama",
+            Some(ADMIN),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(result["events"].as_array().unwrap().len(), 1);
+    let login = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        "username=admin&password=a+new+admin+password",
+        PEER,
+    )
+    .await;
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let page = expect(
+        web(
+            &app,
+            Method::GET,
+            "/telemetry/immersion?anime=second&period=month",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let page = String::from_utf8(page).unwrap();
+    for detail in [
+        "80%",
+        "Rewatch 1",
+        "Sample Actor",
+        "90% (9/10 reviews)",
+        "進",
+        "19:00",
+    ] {
+        assert!(page.contains(detail), "Missing {detail}");
+    }
+    expect(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/telemetry",
+            Some(ADMIN),
+            Some(json!({
+                "client":"miiru","kind":"anki_retention","occurred_at":format!("{date}T04:00:00Z"),
+                "metadata":{"anime_key":"older","anime_title":"Older anime","episode":7,
+                    "episode_key":"older:7","remembered":3,"reviews":4}
+            })),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let older = expect(
+        web(
+            &app,
+            Method::GET,
+            "/telemetry/immersion?anime=older",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let older = String::from_utf8(older).unwrap();
+    assert!(older.contains("Older anime · Episode 7") && older.contains("75% (3/4 reviews)"));
+    let data = expect(
+        web(
+            &app,
+            Method::GET,
+            "/data?chart_metric=vocabulary&target=200",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let data = String::from_utf8(data).unwrap();
+    assert!(data.contains("JLPT study milestones") && data.contains("More history needed"));
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn private_ingest_and_report_participation(db: PgPool) {
+    let app = app(db.clone()).await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    let learner = create(&app, INITIAL.0, INITIAL.1).await;
+    change(&app, INITIAL, LEARNER.1).await;
+    let owner = learner["id"]
+        .as_str()
+        .unwrap()
+        .parse::<uuid::Uuid>()
+        .unwrap();
+
+    let started_at = chrono::Utc::now().to_rfc3339();
+    let metric = json!({"metric":"study_time","amount":0.5,"source":"anki",
+        "occurred_at":started_at,"external_id":"study"});
+    let mined = json!({"client":"miiru","kind":"term_mined","term":"進捗",
+        "occurred_at":started_at,"external_id":"mined"});
+    let batch = json!([{"type":"metric","data":metric},{"type":"telemetry","data":mined}]);
+    for _ in 0..2 {
+        let value = json_body(
+            api(
+                &app,
+                Method::POST,
+                "/api/v1/ingest",
+                Some(LEARNER),
+                Some(batch.clone()),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+        assert_eq!(value["statuses"], json!([200, 200]));
+    }
+    let recap = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/reports/recap?period=week",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(recap["mined"], 1);
+    assert_eq!(recap["metrics"][0]["amount"], 0.5);
+    let address = "/api/v1/reports/leaderboard?period=year&metric=study_time%3Ahours";
+    let hidden = json_body(
+        api(&app, Method::GET, address, Some(ADMIN), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(hidden["rows"], json!([]));
+    sqlx::query("UPDATE accounts SET leaderboard_opt_in=true WHERE id=$1")
+        .bind(owner)
+        .execute(&db)
+        .await
+        .unwrap();
+    let public = json_body(
+        api(&app, Method::GET, address, Some(ADMIN), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(public["rows"][0]["name"], "learner");
+    assert_eq!(public["rows"][0]["amount"], 0.5);
+
+    let login = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        "username=learner&password=a+new+learner+password",
+        PEER,
+    )
+    .await;
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    let settings = expect(
+        web(
+            &app,
+            Method::GET,
+            "/settings/data",
+            Some(cookie),
+            None,
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let settings = String::from_utf8(settings).unwrap();
+    assert!(settings.contains("Encrypt new logs"));
+    assert!(!settings.contains(">Private logs</"));
+    assert!(!settings.contains("id=\"private-add\""));
+    let credentials_path = "/settings/data/encryption/credentials";
+    let salt = STANDARD.encode([16; 16]);
+    let enrollment = json!({
+        "salt": salt, "nonce": STANDARD.encode([12; 12]), "ciphertext": STANDARD.encode([48; 48]),
+        "credential": format!("sk1.{}", "ef".repeat(32)), "current_credential": LEARNER.1,
+        "enable": true,
+    });
+    let enroll = app
+        .clone()
+        .oneshot(
+            request(Method::POST, credentials_path, PEER)
+                .header(header::ORIGIN, ORIGIN)
+                .header(header::COOKIE, cookie)
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(Body::from(enrollment.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(enroll.status(), StatusCode::OK);
+    let password = enrollment["credential"].as_str().unwrap();
+    let protected = ("learner", password);
+    let cookie = enroll.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    expect(
+        api(&app, Method::GET, "/api/v1/me", Some(LEARNER), None).await,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    let mode = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/credentials?username=learner",
+            None,
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(mode["salt"], salt);
+    let wrapped = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/credentials/unlock",
+            Some(protected),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(wrapped["ciphertext"], enrollment["ciphertext"]);
+    assert_eq!(wrapped["enabled"], true);
+    let encrypted = json!({"version":1, "external_id":"private-test",
+        "nonce":STANDARD.encode([11;12]), "ciphertext":STANDARD.encode([19;48])});
+    let blocked = json_body(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/ingest",
+            Some(protected),
+            Some(
+                json!([{"type":"metric","data":metric},{"type":"telemetry","data":mined},
+            {"type":"private","data":encrypted}]),
+            ),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(blocked["statuses"], json!([409, 409, 200]));
+    let encrypted_endpoint = "/api/v1/private-logs";
+    let other = json_body(
+        api(&app, Method::GET, encrypted_endpoint, Some(ADMIN), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(other, json!([]));
+    let own = json_body(
+        api(&app, Method::GET, encrypted_endpoint, Some(protected), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(own[0]["ciphertext"], encrypted["ciphertext"]);
+    let id = own[0]["id"].as_str().unwrap();
+    expect(
+        api(
+            &app,
+            Method::DELETE,
+            &format!("{encrypted_endpoint}/{id}"),
+            Some(ADMIN),
+            None,
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    expect(
+        web(
+            &app,
+            Method::POST,
+            "/settings/data/encryption",
+            Some(cookie),
+            Some(ORIGIN),
+            "",
+            PEER,
+        )
+        .await,
+        StatusCode::SEE_OTHER,
+    )
+    .await;
+    let overview = expect(
+        web(&app, Method::GET, "/data", Some(cookie), None, "", PEER).await,
+        StatusCode::OK,
+    )
+    .await;
+    let overview = String::from_utf8(overview).unwrap();
+    assert!(overview.contains("Encrypted entries"));
+    assert!(!overview.contains("Encrypt new logs"));
+    let after = json_body(
+        api(&app, Method::GET, encrypted_endpoint, Some(protected), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(own, after);
+    let still_public = json_body(
+        api(&app, Method::GET, address, Some(ADMIN), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(public["rows"], still_public["rows"]);
+}
