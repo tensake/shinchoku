@@ -13,7 +13,13 @@ pub fn frame(title: &str, theme: &str, body: impl IntoView) -> Html<String> {
             <head>
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
+                <meta name="color-scheme" content=match theme {
+                    "system" => "light dark",
+                    "light" => "light",
+                    _ => "dark",
+                } />
                 <title>{format!("{title} | Shinchoku")}</title>
+                <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
                 <link rel="stylesheet" href="/assets/style.css" />
                 <script src="/assets/ui.js"></script>
                 <script defer src="/assets/log-credentials.js"></script>
@@ -53,31 +59,43 @@ pub fn wordmark() -> impl IntoView {
 pub fn shell(user: &Profile, page: &str, title: &str, content: impl IntoView) -> Html<String> {
     let body = view! {
         <a class="skip-link" href="#content">"Skip to content"</a>
-        <aside class="sidebar" aria-label="Sidebar">
+        <aside class="sidebar" id="sidebar" aria-label="Sidebar">
             <a class="brand" href="/" aria-label="Shinchoku" title="Shinchoku">{wordmark()}<span>"Shinchoku"</span></a>
-            <nav class="nav" aria-label="Main navigation">
+            <nav class="nav" data-nav-indicator="main" aria-label="Main navigation">
                 {nav_link("/", "layout-dashboard", "Dashboard", page == "dashboard")}
                 {nav_link("/data", "list", "Learning data", page == "data")}
-                {nav_link("/leaderboard", "chart-line", "Leaderboard", page == "leaderboard")}
+                {nav_link("/entries", "square-pen", "Entries", page == "entries")}
+                {nav_link("/leaderboard", "trophy", "Leaderboard", page == "leaderboard")}
                 {nav_link("/telemetry", "activity", "Telemetry", page == "telemetry")}
                 {nav_link("/settings/profile", "settings", "Settings", page == "settings")}
                 {user.is_admin.then(|| nav_link("/admin", "users", "Administration", page == "admin"))}
             </nav>
-            <div class="sidebar-footer">
+            <div class="sidebar-footer" data-nav-indicator="help">
                 <nav class="nav" aria-label="Help">
                     {nav_link("/docs/usage", "book-open", "Documentation", page == "docs")}
                 </nav>
                 <form method="post" action="/logout">
                     <button type="submit" aria-label="Sign out" title="Sign out">{icon("log-out")}<span>"Sign out"</span></button>
                 </form>
-                <small class="version">{concat!("v", env!("CARGO_PKG_VERSION"))}</small>
+
             </div>
         </aside>
         <div class="workspace">
             <header class="topbar">
-                <span class="topbar-title">{title.to_owned()}</span>
+                <div class="topbar-location">
+                    <button type="button" class="button icon-button sidebar-toggle"
+                        aria-controls="sidebar" aria-expanded="false" aria-label="Toggle sidebar" title="Toggle sidebar">
+                        {icon("panel-left")}
+                    </button>
+                    <span class="topbar-title">{title.to_owned()}</span>
+                </div>
+                <a class="account-link" href="/settings/profile" title="Profile settings">
+                    {icon("user-round")}<span>{user.display_name.clone()}</span>
+                </a>
             </header>
-            <main class="content" id="content">{content}</main>
+            <main class="content" id="content" tabindex="-1"
+                data-reveal-content=matches!(page, "dashboard" | "data").then_some("")>{content}</main>
+            <p id="filter-status" class="filter-status" role="status"></p>
         </div>
     };
     frame(title, &user.theme, body)
@@ -87,7 +105,7 @@ pub fn heading(title: &str, subtitle: &str) -> impl IntoView + use<> {
     view! {
         <header class="page-heading">
             <h1>{title.to_owned()}</h1>
-            <p>{subtitle.to_owned()}</p>
+            {(!subtitle.is_empty()).then(|| view! { <p>{subtitle.to_owned()}</p> })}
         </header>
     }
 }
@@ -150,4 +168,16 @@ pub fn event_table(events: Vec<Event>, totals: &[Total]) -> impl IntoView + use<
             <tbody>{rows}</tbody>
         </table></div>
     }.into_any()
+}
+
+pub fn report_tabs(active: &str) -> impl IntoView + use<> {
+    let links = [
+        ("/telemetry", "Activity", "activity"),
+        ("/telemetry/immersion", "Anime immersion", "chart-line"),
+        ("/telemetry/mined", "Mined words", "book-open"),
+    ]
+    .into_iter()
+    .map(|(href, label, symbol)| nav_link(href, symbol, label, href == active))
+    .collect_view();
+    view! { <nav class="report-tabs" data-nav-indicator="telemetry" aria-label="Telemetry reports">{links}</nav> }
 }

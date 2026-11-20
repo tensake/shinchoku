@@ -1,0 +1,1 @@
+ALTER TABLE accounts ALTER COLUMN theme SET DEFAULT 'dark';

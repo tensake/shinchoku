@@ -26,6 +26,7 @@ use crate::{
 #[derive(Deserialize)]
 pub struct DashboardQuery {
     metric: Option<String>,
+    live: Option<bool>,
 }
 
 pub async fn dashboard(
@@ -72,17 +73,26 @@ pub async fn dashboard(
     } else {
         None
     };
-    let cards = ["vocabulary", "kanji", "watch_time", "study_time"]
-        .into_iter()
-        .zip(["book-open", "layers", "clock", "activity"])
-        .filter_map(|(key, icon)| {
-            totals
-                .iter()
-                .find(|total| total.key == key)
-                .map(|total| (total, icon))
-        })
-        .map(|(total, symbol)| stat_card(total, symbol))
-        .collect_view();
+    let featured = if user.progress_preset == "viiset" {
+        ("listen_time", "activity")
+    } else {
+        ("kanji", "layers")
+    };
+    let cards = [
+        ("vocabulary", "book-open"),
+        featured,
+        ("watch_time", "clock"),
+        ("study_time", "activity"),
+    ]
+    .into_iter()
+    .filter_map(|(key, icon)| {
+        totals
+            .iter()
+            .find(|total| total.key == key)
+            .map(|total| (total, icon))
+    })
+    .map(|(total, symbol)| stat_card(total, symbol))
+    .collect_view();
     let metric_options = metric_options(&metrics, Some(key));
     let activity_label = if series.metric.unit == "percentage" {
         "Last 7 days in UTC, change in percentage points"
@@ -101,7 +111,7 @@ pub async fn dashboard(
     let progress_card = japanese.map(|progress| {
         let current = progress.percentage.normalize().to_string();
         view! {
-            <section class="panel progress-card">
+            <section class="panel progress-card" id="dashboard-progress">
                 <div class="section-heading"><div><h2>"Japanese progress"</h2><p>{format!("{} preset", user.progress_preset)}</p></div>{icon("chart-line")}</div>
                 <p class="progress-number">{format!("{current}%")}</p>
                 <progress max="100" value=current aria-label="Japanese progress"></progress>
@@ -113,26 +123,29 @@ pub async fn dashboard(
         }
     });
     let body = view! {
-        {heading("Learning dashboard", &format!("Totals and recent activity for {}", user.language))}
-        <section class="quick-stats" aria-label="Quick stats">{cards}</section>
+        {heading("Learning dashboard", "")}
+        <section class="quick-stats" id="dashboard-stats" aria-label="Quick stats">{cards}</section>
         <div class="insights">
             <section class="panel chart-card">
                 <div class="section-heading">
                     <div><h2>"Daily activity"</h2><p>{activity_label}</p></div>
-                    <form class="chart-filter" method="get" action="/" data-auto-submit="">
+                    <form class="chart-filter" method="get" action="/" data-auto-submit="" data-live-filter="daily-activity">
                         <label><span class="visually-hidden">"Daily activity metric"</span><select name="metric">{metric_options}</select></label>
                         <noscript><button class="button" type="submit">"Update chart"</button></noscript>
                     </form>
                 </div>
-                {charts::activity(series)}
+                <div id="daily-activity">{charts::activity(series)}</div>
             </section>
             {progress_card}
         </div>
-        <section class="panel">
+        <section class="panel" id="dashboard-recent">
             <div class="section-heading"><h2>"Recent activity"</h2><a href="/data">"View learning data"{icon("arrow-right")}</a></div>
             {hint}{logs}
         </section>
     };
+    if query.live == Some(true) {
+        return Ok(axum::response::Html(body.to_html()).into_response());
+    }
     Ok(shell(&user, "dashboard", "Dashboard", body).into_response())
 }
 
@@ -140,7 +153,9 @@ fn stat_card(total: &Total, symbol: &'static str) -> impl IntoView {
     view! {
         <article class="panel stat-card">
             <div>{icon(symbol)}<h2>{total.label.clone()}</h2></div>
-            <p>{amount(total.value, &total.unit)}</p>
+            <p class="stat-value" data-counter=total.key.clone() data-value=total.value.map(|value| value.to_string()).unwrap_or_default()>
+                <span class="counter-current">{amount(total.value.map(|value| value.round_dp(2)), &total.unit)}</span>
+            </p>
         </article>
     }
 }
@@ -200,6 +215,10 @@ impl OverviewQuery {
     }
 
     fn link(&self, offset: i64) -> String {
+        let target = self
+            .target
+            .map(|value| format!("&target={value}"))
+            .unwrap_or_default();
         // Called after filter validation. Values contain only URL-safe characters.
         [
             ("chart_metric", self.chart_metric.as_deref()),
@@ -212,7 +231,10 @@ impl OverviewQuery {
         .into_iter()
         .filter_map(|(key, value)| Some(format!("&{key}={}", value?)))
         .fold(
-            format!("/data?offset={offset}&days={}", self.days.unwrap_or(90)),
+            format!(
+                "/data?offset={offset}&days={}{target}",
+                self.days.unwrap_or(90)
+            ),
             |url, pair| url + &pair,
         )
     }
@@ -284,50 +306,45 @@ pub async fn overview(
     let listing = event_table(logs.logs, &totals);
     let forecasts =
         super::forecast::panel(&app.db, user.id, &user.language, key, query.target).await?;
+    let target = query.target.map(|value| value.to_string());
     let body = view! {
         {heading("Learning data", "Browse your metrics and the events that contribute to them.")}
         <section class="panel chart-card">
             <div class="section-heading">
-                <div><h2>"Progress over time"</h2><p>{history_label}</p></div>
-                <form class="chart-filter" method="get" action="/data" data-auto-submit="">
-                    <label><span class="visually-hidden">"Progress metric"</span><select name="chart_metric">{history_metrics}</select></label>
-                    <label><span class="visually-hidden">"Progress range"</span><select name="days">{ranges}</select></label>
-                    <input type="hidden" name="metric" value=query.metric.clone().unwrap_or_default() />
-                    <input type="hidden" name="source" value=query.source.clone().unwrap_or_default() />
-                    <input type="hidden" name="language" value=query.language.clone().unwrap_or_default() />
-                    <input type="hidden" name="from" value=query.from.clone().unwrap_or_default() />
-                    <input type="hidden" name="to" value=query.to.clone().unwrap_or_default() />
-                    <noscript><button class="button" type="submit">"Update chart"</button></noscript>
-                </form>
+                <div><h2>"Progress over time"</h2><p id="history-label">{history_label}</p></div>
+                <div class="chart-filter">
+                    <label><span class="visually-hidden">"Progress metric"</span><select name="chart_metric" form="learning-filters">{history_metrics}</select></label>
+                    <label><span class="visually-hidden">"Progress range"</span><select name="days" form="learning-filters">{ranges}</select></label>
+                    <noscript><button class="button" type="submit" form="learning-filters">"Update chart"</button></noscript>
+                </div>
             </div>
-            {charts::history(series)}
+            <div id="learning-history">{charts::history(series)}</div>
         </section>
         {forecasts}
-        <section class="panel padded">
-            <form class="filter-grid" method="get" action="/data">
-                <input type="hidden" name="chart_metric" value=key.to_owned() />
-                <input type="hidden" name="days" value=days />
+        <section class="panel">
+            <div class="section-heading"><h2>"Event log"</h2></div>
+            <form id="learning-filters" class="filter-grid filter-toolbar" method="get" action="/data" data-auto-submit=""
+                data-live-filter="history-label learning-history forecasts event-results">
+                {target.map(|value| view! { <input type="hidden" name="target" value=value /> })}
                 <label>"Metric"<select name="metric"><option value="">"All metrics"</option>{event_metrics}</select></label>
                 <label>"Source"<input name="source" placeholder="anki" value=query.source.unwrap_or_default() maxlength="64" /></label>
                 <label>"Language"<input name="language" placeholder="ja" value=query.language.unwrap_or_default() maxlength="35" /></label>
                 <label>"From (UTC)"<input type="date" name="from" value=query.from.unwrap_or_default() /></label>
                 <label>"Before (UTC)"<input type="date" name="to" value=query.to.unwrap_or_default() /></label>
-                <button class="button" type="submit">"Filter"</button>
+                <button class="button" type="submit" data-filter-submit="">"Filter"</button>
             </form>
-        </section>
-        <section class="panel">
-            <div class="section-heading"><h2>"Metric totals"</h2></div>
-            {totals_table(totals)}
-        </section>
-        <section class="panel">
-            <div class="section-heading"><h2>"Event log"</h2></div>
-            {listing}
+            <div id="event-results">
+                <div class="section-heading"><h3>"Metric totals"</h3></div>
+                {totals_table(totals)}
+                <div class="section-heading"><h3>"Entries"</h3></div>
+                {listing}
             {(previous.is_some() || next.is_some()).then(|| view! {
                 <nav class="pagination" aria-label="Event log pages">
                     {previous.map(|url| view! { <a class="button" href=url>{icon("chevron-left")}"Previous"</a> })}
                     {next.map(|url| view! { <a class="button" href=url>"Next"{icon("chevron-right")}</a> })}
                 </nav>
             })}
+            </div>
         </section>
         {encrypted}
     };

@@ -61,6 +61,13 @@ pub struct Record {
 }
 
 pub async fn add(db: &PgPool, user: Uuid, data: Input) -> Result<Uuid> {
+    let mut tx = db.begin().await?;
+    let id = add_in(&mut tx, user, data).await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+pub(crate) async fn add_in(conn: &mut PgConnection, user: Uuid, data: Input) -> Result<Uuid> {
     if data.version != 1
         || data.external_id.is_empty()
         || data.external_id.len() > 80
@@ -75,8 +82,7 @@ pub async fn add(db: &PgPool, user: Uuid, data: Input) -> Result<Uuid> {
     {
         return Err(Error::bad("Invalid encrypted log"));
     }
-    let mut tx = db.begin().await?;
-    if !locked_mode(&mut tx, user).await? {
+    if !locked_mode(conn, user).await? {
         return Err(Error::conflict(
             "Enable private logs before uploading encrypted records.",
         ));
@@ -90,7 +96,7 @@ pub async fn add(db: &PgPool, user: Uuid, data: Input) -> Result<Uuid> {
     .bind(&data.external_id)
     .bind(data.nonce)
     .bind(data.ciphertext)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut *conn)
     .await?;
     let id = match created {
         Some(id) => id,
@@ -98,11 +104,10 @@ pub async fn add(db: &PgPool, user: Uuid, data: Input) -> Result<Uuid> {
             sqlx::query_scalar("SELECT id FROM private_logs WHERE user_id=$1 AND external_id=$2")
                 .bind(user)
                 .bind(data.external_id)
-                .fetch_one(&mut *tx)
+                .fetch_one(&mut *conn)
                 .await?
         }
     };
-    tx.commit().await?;
     Ok(id)
 }
 

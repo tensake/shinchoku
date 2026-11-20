@@ -1002,8 +1002,8 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
     )
     .await;
     assert!(String::from_utf8_lossy(&page).contains("Podcast sessions"));
-    assert!(String::from_utf8_lossy(&page).contains("Add a learning entry"));
-    let manual_path = "/settings/data/entries";
+    assert!(String::from_utf8_lossy(&page).contains(r#"href="/entries""#));
+    let manual_path = "/entries";
     for (metric, amount, baseline) in [
         ("vocabulary", "3000", "&mode=checkpoint"),
         ("watch_time", "2.5", ""),
@@ -1027,7 +1027,7 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
             .await;
             assert_eq!(
                 response.headers()[header::LOCATION],
-                "/settings/data?entry_added=true"
+                "/entries?entry_added=true"
             );
         }
     }
@@ -1057,7 +1057,7 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
         .unwrap();
     assert_eq!(vocabulary["amount"].as_f64(), Some(3000.0));
     assert_eq!(vocabulary["metadata"]["checkpoint"], true);
-    let browser_path = "/settings/data?source=manual&metric=vocabulary&q=past+learning";
+    let browser_path = "/entries?source=manual&metric=vocabulary&q=past+learning";
     let browser = expect(
         web(
             &app,
@@ -1076,12 +1076,12 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
     assert!(browser.contains("Browse entries") && browser.contains("Past learning"));
     assert!(browser.contains("data-confirm-delete") && browser.contains("/assets/icons.svg#trash"));
     let id = vocabulary["id"].as_str().unwrap();
-    assert!(browser.contains(&format!("/settings/data/entries/{id}/delete")));
+    assert!(browser.contains(&format!("/entries/{id}/delete")));
     let amount_results = expect(
         web(
             &app,
             Method::GET,
-            "/settings/data?source=manual&q=3%2C000",
+            "/entries?source=manual&q=3%2C000",
             Some(cookie),
             None,
             "",
@@ -1091,14 +1091,10 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
         StatusCode::OK,
     )
     .await;
-    assert!(
-        String::from_utf8_lossy(&amount_results)
-            .contains(&format!("/settings/data/entries/{id}/delete"))
-    );
+    assert!(String::from_utf8_lossy(&amount_results).contains(&format!("/entries/{id}/delete")));
 
-    let delete_url = format!(
-        "/settings/data/entries/{id}/delete?source=manual&metric=vocabulary&q=past+learning"
-    );
+    let delete_url =
+        format!("/entries/{id}/delete?source=manual&metric=vocabulary&q=past+learning");
     let response = web(
         &app,
         Method::POST,
@@ -2151,4 +2147,185 @@ async fn private_ingest_and_report_participation(db: PgPool) {
     )
     .await;
     assert_eq!(public["rows"], still_public["rows"]);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn self_service_deletion_and_atomic_anki_reconciliation(db: PgPool) {
+    let app = app(db.clone()).await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    let learner = create(&app, INITIAL.0, INITIAL.1).await;
+    let user: uuid::Uuid = learner["id"].as_str().unwrap().parse().unwrap();
+    change(&app, INITIAL, LEARNER.1).await;
+
+    let create_log =
+        |source, amount| json!({"metric":"vocabulary", "source":source, "amount":amount});
+    let tracked = json_body(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/logs",
+            Some(LEARNER),
+            Some(create_log("anki", 50)),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let manual = json_body(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/logs",
+            Some(LEARNER),
+            Some(create_log("manual", 3)),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    expect(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/logs",
+            Some(ADMIN),
+            Some(create_log("anki", 90)),
+        )
+        .await,
+        StatusCode::CREATED,
+    )
+    .await;
+    let replacement = |amount| {
+        json!({
+            "remove": [tracked["id"], manual["id"]],
+            "events": [{
+                "metric":"vocabulary", "source":"anki", "amount":amount, "external_id":"replacement"
+            }]
+        })
+    };
+    expect(
+        api(
+            &app,
+            Method::POST,
+            "/api/v1/anki/reconcile",
+            Some(LEARNER),
+            Some(replacement(-5)),
+        )
+        .await,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let original: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM events WHERE id = $1)")
+        .bind(
+            tracked["id"]
+                .as_str()
+                .unwrap()
+                .parse::<uuid::Uuid>()
+                .unwrap(),
+        )
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert!(original);
+    for _ in 0..2 {
+        expect(
+            api(
+                &app,
+                Method::POST,
+                "/api/v1/anki/reconcile",
+                Some(LEARNER),
+                Some(replacement(10)),
+            )
+            .await,
+            StatusCode::OK,
+        )
+        .await;
+    }
+    let amounts: Vec<rust_decimal::Decimal> =
+        sqlx::query_scalar("SELECT amount FROM events WHERE user_id = $1 ORDER BY amount")
+            .bind(user)
+            .fetch_all(&db)
+            .await
+            .unwrap();
+    assert_eq!(amounts, [3.into(), 10.into()]);
+
+    let login = web(
+        &app,
+        Method::POST,
+        "/login",
+        None,
+        Some(ORIGIN),
+        "username=learner&password=a+new+learner+password",
+        PEER,
+    )
+    .await;
+    let cookie = login.headers()[header::SET_COOKIE]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap();
+    for path in ["/settings/data/delete", "/settings/data/delete-account"] {
+        expect(
+            web(
+                &app,
+                Method::POST,
+                path,
+                Some(cookie),
+                Some(ORIGIN),
+                "password=incorrect",
+                PEER,
+            )
+            .await,
+            StatusCode::UNAUTHORIZED,
+        )
+        .await;
+    }
+    assert_eq!(
+        web(
+            &app,
+            Method::POST,
+            "/settings/data/delete",
+            Some(cookie),
+            Some(ORIGIN),
+            "password=a+new+learner+password",
+            PEER
+        )
+        .await
+        .headers()[header::LOCATION],
+        "/settings/data?data_deleted=true"
+    );
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM events")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(count, 1);
+    expect(
+        web(&app, Method::GET, "/entries", Some(cookie), None, "", PEER).await,
+        StatusCode::OK,
+    )
+    .await;
+    let deleted = web(
+        &app,
+        Method::POST,
+        "/settings/data/delete-account",
+        Some(cookie),
+        Some(ORIGIN),
+        "password=a+new+learner+password",
+        PEER,
+    )
+    .await;
+    assert_eq!(deleted.headers()[header::LOCATION], "/login");
+    assert!(
+        deleted.headers()[header::SET_COOKIE]
+            .to_str()
+            .unwrap()
+            .contains("Max-Age=0")
+    );
+    let accounts: i64 = sqlx::query_scalar("SELECT count(*) FROM accounts")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(accounts, 1);
 }

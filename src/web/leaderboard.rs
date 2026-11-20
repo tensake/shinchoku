@@ -56,32 +56,39 @@ pub async fn page(
             view! { <tr><td>{row.place}</td><th scope="row">{row.name}</th><td>{amount}</td></tr> }
         })
         .collect_view();
+    let selected_metric = board.metric;
     let body = view! {
         {heading("Leaderboard", "Compare activity shared by learners on this server. Periods start at midnight UTC.")}
-        <section class="panel padded">
-            <form class="filter-grid" action="/leaderboard">
+        <section class="panel leaderboard">
+            <div class="section-heading leaderboard-heading">
+                <div><h2>"Rankings"</h2><p id="ranking-period">{format!("{} to {} · {}", board.since, board.through, user.language)}</p></div>
+                <div class="leaderboard-controls">
+            <form class="filter-grid" action="/leaderboard" data-auto-submit="" data-live-filter="ranking-period rankings">
+
                 <label>"Period"<select name="period">
                     {periods.into_iter().map(|(p, label)| view! { <option value=p.name() selected=p.name()==period>{label}</option> }).collect_view()}
                 </select></label>
                 <label>"Metric"<select name="metric">{metric_options}</select></label>
-                <button class="button" type="submit">"Show rankings"</button>
+                <button class="button" type="submit" data-filter-submit="">"Show rankings"</button>
             </form>
-        </section>
-        <section class="panel">
-            <div class="section-heading"><div><h2>{format!("{} to {} · {}", board.since, board.through, user.language)}</h2>
-                <p>"Counts and hours use logged additions. Percentage metrics use the latest value in the period."</p></div></div>
+            <details class="leaderboard-participation">
+                <summary class="button">"Participation"</summary>
+                <form class="stack" method="post" action="/leaderboard">
+                    <input type="hidden" name="period" value=period />
+                    <input type="hidden" name="metric" value=selected_metric />
+                    <label class="checkbox"><input type="checkbox" name="enabled" value="true" checked=board.participating />"Include my activity"</label>
+                    <p class="muted">"Joining shares your display name and metric totals for ranking periods, including existing activity in those periods."</p>
+                    <button type="submit" class="button">"Save preference"</button>
+                </form>
+            </details>
+                </div>
+            </div>
+            <div id="rankings">
             {empty.then(|| view! { <p class="empty">"No shared activity for this period and metric."</p> })}
             <div class="table-wrap"><table>
                 <thead><tr><th>"Rank"</th><th>"Learner"</th><th>"Amount"</th></tr></thead><tbody>{rows}</tbody>
             </table></div>
-        </section>
-        <section class="panel padded">
-            <h2>"Participation"</h2>
-            <p>"Joining shares your display name and metric totals for ranking periods, including existing activity in those periods."</p>
-            <form method="post" action="/leaderboard">
-                <label class="checkbox"><input type="checkbox" name="enabled" value="true" checked=board.participating />"Include my activity"</label>
-                <button type="submit" class="button">"Save preference"</button>
-            </form>
+            </div>
         </section>
     };
     Ok(shell(&user, "leaderboard", "Leaderboard", body).into_response())
@@ -91,6 +98,8 @@ pub async fn page(
 pub struct Participation {
     #[serde(default)]
     enabled: bool,
+    period: Option<Period>,
+    metric: Option<String>,
 }
 
 pub async fn update(
@@ -103,5 +112,18 @@ pub async fn update(
         Err(redirect) => return Ok(redirect.into_response()),
     };
     reports::participate(&app.db, identity.user.id, form.enabled).await?;
-    Ok(Redirect::to("/leaderboard").into_response())
+    let filters: Vec<_> = [
+        ("period", form.period.map(Period::name)),
+        ("metric", form.metric.as_deref()),
+    ]
+    .into_iter()
+    .filter_map(|(name, value)| Some((name, value?)))
+    .collect();
+    let location = if filters.is_empty() {
+        "/leaderboard".to_owned()
+    } else {
+        let query = serde_urlencoded::to_string(filters).map_err(crate::error::Error::internal)?;
+        format!("/leaderboard?{query}")
+    };
+    Ok(Redirect::to(&location).into_response())
 }

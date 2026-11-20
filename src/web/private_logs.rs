@@ -65,21 +65,14 @@ pub fn encrypted_entries(
 ) -> impl IntoView + use<> {
     let id = user.id.to_string();
     let enrolled = user.client_salt.is_some();
-    let metric_options = metrics.map(|metrics| {
-        metrics
-            .iter()
-            .map(|metric| {
-                view! { <option value=metric.key.clone()>{metric.label.clone()}</option> }
-            })
-            .collect_view()
-    });
+    let metric_options = metrics.map(|metrics| super::manual::metric_picker(metrics, "vocabulary"));
     view! {
         <section class="panel padded" id="private-log-app" data-account=id data-enrolled=enrolled.to_string()>
             <h3>"Encrypted entries"</h3>
             <p id="private-status" role="status"></p>
             {metric_options.map(|options| view! {
                 <form id="private-add">
-                    <label>"Metric"<select id="private-metric">{options}</select></label>
+                    {options}
                     <label>"Amount"<input id="private-amount" type="number" min="0" step="any" required /></label>
                     <label>"Note"<input id="private-note" type="text" maxlength="2000" /></label>
                     <button type="submit" class="button" disabled id="private-save">"Add encrypted entry"</button>

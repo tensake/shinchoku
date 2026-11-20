@@ -110,7 +110,7 @@
         const nonce = crypto.getRandomValues(new Uint8Array(12));
         const record = {
             kind: "metric",
-            entry: { metric: field("private-metric").value, amount, source: "manual",
+            entry: { metric: field("private-add").elements.metric.value, amount, source: "manual",
                 note: field("private-note").value, occurred_at: new Date().toISOString() },
         };
         const ciphertext = await crypto.subtle.encrypt({

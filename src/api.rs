@@ -3,7 +3,7 @@ use std::{collections::BTreeMap, net::SocketAddr};
 use axum::{
     Json, Router,
     extract::{
-        ConnectInfo, OriginalUri, Path, Query, State,
+        ConnectInfo, DefaultBodyLimit, OriginalUri, Path, Query, State,
         rejection::{JsonRejection, QueryRejection},
     },
     http::{HeaderMap, StatusCode},
@@ -38,6 +38,10 @@ pub(crate) fn routes() -> Router<App> {
         .route("/me/export", get(export))
         .route("/list_log", get(list))
         .route("/add_log", post(add))
+        .route(
+            "/anki/reconcile",
+            post(reconcile_anki).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        )
         .route("/get_log", get(get_log))
         .route("/update_log", axum::routing::patch(update))
         .route("/delete_log", delete(delete_log).post(delete_log))
@@ -171,6 +175,61 @@ async fn list(
         )
         .await?,
     ))
+}
+
+#[derive(Deserialize)]
+struct AnkiReconciliation {
+    remove: Vec<Uuid>,
+    #[serde(default)]
+    events: Vec<NewEvent>,
+    #[serde(default)]
+    encrypted: Vec<crate::private_logs::Input>,
+}
+
+async fn reconcile_anki(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    request: Input<AnkiReconciliation>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    let request = input(request)?;
+    if request
+        .events
+        .iter()
+        .any(|event| event.source != "anki" || event.external_id.is_none())
+        || (!request.events.is_empty() && !request.encrypted.is_empty())
+    {
+        return Err(Error::bad(
+            "Provide Anki events with external IDs in one format",
+        ));
+    }
+    let user = identity.user.id;
+    let mut tx = app.db.begin().await?;
+    sqlx::query_scalar::<_, Uuid>("SELECT id FROM accounts WHERE id = $1 FOR UPDATE")
+        .bind(user)
+        .fetch_one(&mut *tx)
+        .await?;
+    for statement in [
+        "DELETE FROM events WHERE user_id = $1 AND id = ANY($2) AND source = 'anki'",
+        "DELETE FROM private_logs WHERE user_id = $1 AND id = ANY($2)",
+    ] {
+        sqlx::query(statement)
+            .bind(user)
+            .bind(&request.remove)
+            .execute(&mut *tx)
+            .await?;
+    }
+    let mut ids = Vec::new();
+    for event in request.events {
+        let (event, _) =
+            learning::add_event_in(&mut tx, user, &identity.user.language, event).await?;
+        ids.push(event.id);
+    }
+    for event in request.encrypted {
+        ids.push(crate::private_logs::add_in(&mut tx, user, event).await?);
+    }
+    tx.commit().await?;
+    Ok(Json(json!({ "ids": ids })))
 }
 
 async fn add(

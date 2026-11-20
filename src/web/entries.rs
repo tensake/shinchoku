@@ -78,19 +78,12 @@ pub fn browser(
     let previous = (page.offset > 0).then(|| {
         format!(
             "{}#entries",
-            filters.link(
-                "/settings/data",
-                Some((page.offset - page.max).max(0)),
-                false
-            )
+            filters.link("/entries", Some((page.offset - page.max).max(0)), false)
         )
     });
-    let next = page.next_offset.map(|offset| {
-        format!(
-            "{}#entries",
-            filters.link("/settings/data", Some(offset), false)
-        )
-    });
+    let next = page
+        .next_offset
+        .map(|offset| format!("{}#entries", filters.link("/entries", Some(offset), false)));
     let rows = page.logs.into_iter().map(|entry| {
         let (label, unit) = metrics.iter().find(|metric| metric.key == entry.metric)
             .map_or((entry.metric.as_str(), "count"), |metric| (metric.label.as_str(), metric.unit.as_str()));
@@ -104,7 +97,7 @@ pub fn browser(
         } else {
             "Addition"
         };
-        let action = filters.link(&format!("/settings/data/entries/{}/delete", entry.id), filters.offset, false);
+        let action = filters.link(&format!("/entries/{}/delete", entry.id), filters.offset, false);
         let note = entry.metadata["note"].as_str().map(str::to_owned);
         view! {
             <tr>
@@ -135,20 +128,21 @@ pub fn browser(
         }
     }).collect_view();
     view! {
-        <section id="entries" class="entry-browser" aria-labelledby="entries-heading">
+        <section id="entries" class="entry-browser panel padded" aria-labelledby="entries-heading">
             <h3 id="entries-heading">"Browse entries"</h3>
             {deleted.then(|| view! { <p class="notice" role="status">"Learning entry deleted."</p> })}
-            <form action="/settings/data#entries" method="get" class="filter-grid">
-                <label>"Search entries"<input name="q" type="search" maxlength="120" value=filters.q.unwrap_or_default()
+            <form action="/entries#entries" method="get" class="filter-grid" data-auto-submit="" data-live-filter="entry-results">
+                <label>"Search entries"<input name="q" type="search" data-live-search="" maxlength="120" value=filters.q.unwrap_or_default()
                     placeholder="Amount, note, or entry ID" /></label>
                 <label>"Metric"<select name="metric"><option value="">"All metrics"</option>{metric_options}</select></label>
                 <label>"Source"<input name="source" maxlength="64" value=filters.source.unwrap_or_default() placeholder="manual" /></label>
                 <label>"Language"<input name="language" maxlength="35" value=filters.language.unwrap_or_default() placeholder="ja" /></label>
                 <label>"From (UTC)"<input name="from" type="date" value=filters.from.unwrap_or_default() /></label>
                 <label>"Before (UTC)"<input name="to" type="date" value=filters.to.unwrap_or_default() /></label>
-                <button class="button" type="submit">"Filter"</button>
-                <a href="/settings/data#entries">"Clear filters"</a>
+                <button class="button" type="submit" data-filter-submit="">"Filter"</button>
+                <a href="/entries#entries">"Clear filters"</a>
             </form>
+            <div id="entry-results">
             {if no_entries {
                 view! { <p class="muted">"No entries match these filters."</p> }.into_any()
             } else {
@@ -163,6 +157,7 @@ pub fn browser(
                     {next.map(|url| view! { <a class="button" href=url>"Next"</a> })}
                 </nav>
             })}
+            </div>
         </section>
     }
 }
