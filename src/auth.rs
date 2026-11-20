@@ -40,6 +40,7 @@ pub struct Profile {
     pub progress_preset: String,
     pub public_share: bool,
     pub private_logs_enabled: bool,
+    pub learning_data_revision: i64,
     #[serde(skip)]
     pub client_salt: Option<String>,
     pub created_at: DateTime<Utc>,
@@ -505,6 +506,7 @@ pub async fn delete_own_data(
             "DELETE FROM private_logs WHERE user_id = $1",
             "DELETE FROM metrics WHERE user_id = $1 AND kind = 'custom'",
             "DELETE FROM removed_custom_metrics WHERE user_id = $1",
+            "UPDATE accounts SET learning_data_revision = learning_data_revision + 1 WHERE id = $1",
         ] {
             sqlx::query(query).bind(user).execute(&mut *tx).await?;
         }
