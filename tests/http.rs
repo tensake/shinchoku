@@ -2157,6 +2157,9 @@ async fn self_service_deletion_and_atomic_anki_reconciliation(db: PgPool) {
     let learner = create(&app, INITIAL.0, INITIAL.1).await;
     let user: uuid::Uuid = learner["id"].as_str().unwrap().parse().unwrap();
     change(&app, INITIAL, LEARNER.1).await;
+    let me = |credentials| api(&app, Method::GET, "/api/v1/me", Some(credentials), None);
+    let before_reset = json_body(me(LEARNER).await, StatusCode::OK).await;
+    assert_eq!(before_reset["learning_data_revision"], 0);
 
     let create_log =
         |source, amount| json!({"metric":"vocabulary", "source":source, "amount":amount});
@@ -2301,6 +2304,11 @@ async fn self_service_deletion_and_atomic_anki_reconciliation(db: PgPool) {
         .await
         .unwrap();
     assert_eq!(count, 1);
+    let after_reset = json_body(me(LEARNER).await, StatusCode::OK).await;
+    assert_eq!(after_reset["id"], before_reset["id"]);
+    assert_eq!(after_reset["learning_data_revision"], 1);
+    let admin = json_body(me(ADMIN).await, StatusCode::OK).await;
+    assert_eq!(admin["learning_data_revision"], 0);
     expect(
         web(&app, Method::GET, "/entries", Some(cookie), None, "", PEER).await,
         StatusCode::OK,
