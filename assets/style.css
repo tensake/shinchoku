@@ -543,3 +543,6 @@ html:not([data-enhanced]) .sidebar-toggle { display: none; }
   .leaderboard-participation form { position: static; margin-top: 8px; }
   #entries, #forecasts { scroll-margin-top: calc(var(--topbar-height) + 12px); }
 }
+
+.ak-button { text-decoration: none; }
+.ak-log-meta { white-space: nowrap; }
