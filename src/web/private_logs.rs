@@ -1,3 +1,4 @@
+use aikyatchi::{Button, ButtonType, ButtonVariant, Field, Section};
 use axum::{
     Form, Json,
     extract::ConnectInfo,
@@ -31,28 +32,58 @@ pub fn preference(user: &crate::auth::Profile, has_entries: bool) -> impl IntoVi
     let enabled = user.private_logs_enabled;
     let enrolled = user.client_salt.is_some();
     view! {
-        <section class="settings-data-section" id="log-encryption" data-enrolled=enrolled.to_string()>
-            <h3>"Log encryption"</h3>
-            <p class="muted">"Encrypt new metric and telemetry entries on your device. Existing entries keep their original format. Reports and leaderboards use readable entries."</p>
-            <form id="encryption-mode" method="post" action="/settings/data/encryption">
-                <label class="checkbox"><input id="encryption-enabled" type="checkbox" name="enabled" value="true" checked=enabled />"Encrypt new logs"</label>
-                <button type="submit" class="button">"Save preference"</button>
+        <section class="settings-data-section ak-stack" id="log-encryption" data-enrolled=enrolled.to_string()>
+            <div>
+                <h3>"Log encryption"</h3>
+                <p class="muted">"Encrypt new metric and telemetry entries on your device. Existing entries keep their original format. Reports and leaderboards use readable entries."</p>
+            </div>
+            <form id="encryption-mode" class="ak-stack" method="post" action="/settings/data/encryption">
+                <label class="ak-checkbox">
+                    <span class="ak-check-control">
+                        <input id="encryption-enabled" class="ak-check-input" type="checkbox" name="enabled" value="true" checked=enabled />
+                        <span class="ak-check-box" aria-hidden="true">
+                            <span class="ak-check-dash"></span>
+                            <span class="ak-check-glyph">
+                                <svg viewBox="0 0 16 16" fill="none" stroke="currentColor"
+                                    stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                                    <path d="m3.5 8 3 3 6-6" />
+                                </svg>
+                            </span>
+                        </span>
+                    </span>
+                    <span>"Encrypt new logs"</span>
+                </label>
+                <div>
+                    <Button variant=ButtonVariant::Secondary kind=ButtonType::Submit>"Save preference"</Button>
+                </div>
             </form>
-            {enrolled.then(|| view! {
-                <button type="button" id="encryption-change-password" class="button">"Change account password"</button>
-            })}
-            {(!enrolled && (enabled || has_entries)).then(|| view! {
-                <button type="button" id="encryption-upgrade" class="button">"Set up password-based encryption"</button>
-            })}
-            <form id="encryption-setup" hidden>
-                <p>"Choose a new account password. Use it to sign in to Shinchoku, Miiru, and Anki. Keep a copy somewhere safe so you can recover your encrypted logs."</p>
-                <label>"Current password"<input id="encryption-current" type="password" autocomplete="current-password" maxlength="1024" required /></label>
-                <label>"New password"<input id="encryption-password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></label>
-                <label>"Confirm new password"<input id="encryption-confirm" type="password" autocomplete="new-password" required /></label>
-                {(!enrolled && has_entries).then(|| view! {
-                    <label>"Previous encryption key"<input id="encryption-legacy" type="password" autocomplete="off" minlength="64" maxlength="64" required /></label>
+            <div class="ak-cluster">
+                {enrolled.then(|| view! {
+                    <button type="button" id="encryption-change-password" class="ak-button" data-variant="secondary">"Change account password"</button>
                 })}
-                <button type="submit" class="button">"Save account password"</button>
+                {(!enrolled && (enabled || has_entries)).then(|| view! {
+                    <button type="button" id="encryption-upgrade" class="ak-button" data-variant="secondary">"Set up password-based encryption"</button>
+                })}
+            </div>
+            <form id="encryption-setup" class="ak-stack form" hidden>
+                <p>"Choose a new account password. Use it to sign in to Shinchoku, Miiru, and Anki. Keep a copy somewhere safe so you can recover your encrypted logs."</p>
+                <Field label="Current password">
+                    <input class="ak-input" id="encryption-current" type="password" autocomplete="current-password" maxlength="1024" required />
+                </Field>
+                <Field label="New password">
+                    <input class="ak-input" id="encryption-password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required />
+                </Field>
+                <Field label="Confirm new password">
+                    <input class="ak-input" id="encryption-confirm" type="password" autocomplete="new-password" required />
+                </Field>
+                {(!enrolled && has_entries).then(|| view! {
+                    <Field label="Previous encryption key">
+                        <input class="ak-input" id="encryption-legacy" type="password" autocomplete="off" minlength="64" maxlength="64" required />
+                    </Field>
+                })}
+                <div>
+                    <Button variant=ButtonVariant::Primary kind=ButtonType::Submit>"Save account password"</Button>
+                </div>
             </form>
             <p id="encryption-status" role="status"></p>
         </section>
@@ -67,23 +98,32 @@ pub fn encrypted_entries(
     let enrolled = user.client_salt.is_some();
     let metric_options = metrics.map(|metrics| super::manual::metric_picker(metrics, "vocabulary"));
     view! {
-        <section class="panel padded" id="private-log-app" data-account=id data-enrolled=enrolled.to_string()>
-            <h3>"Encrypted entries"</h3>
-            <p id="private-status" role="status"></p>
-            {metric_options.map(|options| view! {
-                <form id="private-add">
-                    {options}
-                    <label>"Amount"<input id="private-amount" type="number" min="0" step="any" required /></label>
-                    <label>"Note"<input id="private-note" type="text" maxlength="2000" /></label>
-                    <button type="submit" class="button" disabled id="private-save">"Add encrypted entry"</button>
-                </form>
-            })}
-            <div id="private-records"></div>
-            <nav class="pagination" aria-label="Encrypted entry pages">
-                <button type="button" id="private-prev" class="button" disabled>"Previous"</button>
-                <button type="button" id="private-next" class="button" disabled>"Next"</button>
-            </nav>
-        </section>
+        <Section title="Encrypted entries">
+            <div id="private-log-app" class="ak-stack" data-account=id data-enrolled=enrolled.to_string()>
+                <p id="private-status" role="status"></p>
+                {metric_options.map(|options| view! {
+                    <form id="private-add" class="ak-stack">
+                        {options}
+                        <div class="entry-fields">
+                            <Field label="Amount">
+                                <input class="ak-input" id="private-amount" type="number" min="0" step="any" required />
+                            </Field>
+                            <Field label="Note">
+                                <input class="ak-input" id="private-note" type="text" maxlength="2000" />
+                            </Field>
+                        </div>
+                        <div>
+                            <button type="submit" class="ak-button" data-variant="primary" disabled id="private-save">"Add encrypted entry"</button>
+                        </div>
+                    </form>
+                })}
+                <div id="private-records" class="ak-stack"></div>
+                <nav class="ak-cluster pagination" aria-label="Encrypted entry pages">
+                    <button type="button" id="private-prev" class="ak-button" data-variant="secondary" data-size="sm" disabled>"Previous"</button>
+                    <button type="button" id="private-next" class="ak-button" data-variant="secondary" data-size="sm" disabled>"Next"</button>
+                </nav>
+            </div>
+        </Section>
         <script defer src="/assets/private-logs.js"></script>
     }
 }

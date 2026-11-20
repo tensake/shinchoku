@@ -1,3 +1,7 @@
+use aikyatchi::{
+    Button, ButtonType, ButtonVariant, Field, Link, Notice, PickerItem, Section, SegmentedPicker,
+    Tone,
+};
 use chrono::{NaiveDateTime, Utc};
 use leptos::prelude::*;
 use rust_decimal::Decimal;
@@ -11,7 +15,7 @@ use crate::{
     learning::{Metric, NewEvent},
 };
 
-use super::components::icon;
+use super::components::{icon, icon_any};
 
 #[derive(Deserialize)]
 pub struct ManualEntry {
@@ -79,65 +83,93 @@ impl ManualEntry {
 pub fn form(
     metrics: &[Metric],
     entry: ManualEntry,
-    message: Option<&str>,
+    message: Option<String>,
 ) -> impl IntoView + use<> {
     let options = metric_picker(metrics, &entry.metric);
-    let is_checkpoint = entry.mode == EntryMode::Checkpoint;
+    let selected_mode = if entry.mode == EntryMode::Checkpoint {
+        "checkpoint"
+    } else {
+        "addition"
+    };
+    let mode_items = vec![
+        PickerItem::new("checkpoint", "Set total"),
+        PickerItem::new("addition", "Add activity"),
+    ];
+    let ManualEntry {
+        request_id,
+        amount,
+        language,
+        occurred_at,
+        note,
+        ..
+    } = entry;
     view! {
-        <section id="add-entry" class="manual-entry panel padded" aria-labelledby="manual-entry-heading">
-            <header class="manual-entry-heading">
-                <h3 id="manual-entry-heading">"Add a learning entry"</h3>
-                <a href="#entries">"Browse entries"</a>
-            </header>
-            <p class="muted">"Record a count, duration, or percentage snapshot for any of your metrics."</p>
-            {message.map(|message| view! { <p class="notice error" role="alert">{message.to_owned()}</p> })}
-            <form class="stack entry-form" method="post" action="/entries">
-                <input type="hidden" name="request_id" value=entry.request_id.to_string() />
-                {options}
-                <div class="entry-fields">
-                <label>"Amount"<input name="amount" type="number" step="any" min="0" required value=entry.amount /></label>
-                <label>"Date and time (UTC)"<input name="occurred_at" type="datetime-local" min="1970-01-01T00:00"
-                    max="9999-12-31T23:59" required value=entry.occurred_at /></label>
-                </div>
-                <fieldset class="entry-picker"><legend>"Entry type"</legend>
-                    <div class="entry-kinds">
-                        <label><input type="radio" name="mode" value="checkpoint" checked=is_checkpoint />"Set total"</label>
-                        <label><input type="radio" name="mode" value="addition" checked=!is_checkpoint />"Add activity"</label>
+        <Section class="manual-entry">
+            <div id="add-entry" class="ak-stack">
+                <header class="manual-entry-heading">
+                    <div>
+                        <h2 id="manual-entry-heading">"Add a learning entry"</h2>
+                        <p class="muted">"Record a count, duration, or percentage snapshot for any of your metrics."</p>
                     </div>
-                    <small>"Set total records a checkpoint. Add activity increases the total. Percentage metrics always record snapshots."</small>
-                </fieldset>
-                <details class="entry-details">
-                    <summary>"Language and note"</summary>
-                    <label>"Language tag"<input name="language" maxlength="35" value=entry.language required /></label>
-                    <label>"Note (optional)"<textarea name="note" maxlength="500" rows="2">{entry.note}</textarea></label>
-                </details>
-                <button class="button primary" type="submit">{icon("plus")}"Add entry"</button>
-            </form>
-        </section>
+                    <Link href="#entries">"Browse entries"</Link>
+                </header>
+                {message.map(|message| view! { <Notice tone=Tone::Danger announce=true>{message}</Notice> })}
+                <form class="ak-stack entry-form" method="post" action="/entries">
+                    <input type="hidden" name="request_id" value=request_id.to_string() />
+                    {options}
+                    <div class="entry-fields">
+                        <Field label="Amount">
+                            <input class="ak-input" name="amount" type="number" step="any" min="0" required value=amount />
+                        </Field>
+                        <Field label="Date and time (UTC)">
+                            <input class="ak-input" name="occurred_at" type="datetime-local" min="1970-01-01T00:00"
+                                max="9999-12-31T23:59" required value=occurred_at />
+                        </Field>
+                    </div>
+                    <div class="ak-stack entry-picker-group">
+                        <SegmentedPicker name="mode" label="Entry type" show_label=true
+                            items=mode_items selected=selected_mode.to_owned() />
+                        <small class="muted">"Set total records a checkpoint. Add activity increases the total. Percentage metrics always record snapshots."</small>
+                    </div>
+                    <details class="entry-details">
+                        <summary>"Language and note"</summary>
+                        <div class="ak-stack entry-details-fields">
+                            <Field label="Language tag">
+                                <input class="ak-input" name="language" maxlength="35" value=language required />
+                            </Field>
+                            <Field label="Note (optional)">
+                                <textarea class="ak-input" name="note" maxlength="500" rows="2">{note}</textarea>
+                            </Field>
+                        </div>
+                    </details>
+                    <div>
+                        <Button variant=ButtonVariant::Primary kind=ButtonType::Submit icon=|| icon("plus")>"Add entry"</Button>
+                    </div>
+                </form>
+            </div>
+        </Section>
     }
 }
 
 pub fn metric_picker(metrics: &[Metric], selected: &str) -> impl IntoView + use<> {
-    let options = metrics.iter().map(|metric| {
-        let symbol = match metric.key.as_str() {
-            "vocabulary" | "read_time" => "book-open",
-            "kanji" => "layers",
-            "grammar" => "chart-line",
-            "write_time" => "square-pen",
-            _ if metric.unit == "hours" => "clock",
-            _ => "activity",
-        };
-        let unit = match metric.unit.as_str() {
-            "hours" => "Hours",
-            "percentage" => "Percent",
-            _ => "Count",
-        };
-        view! {
-            <label>
-                <input type="radio" name="metric" required checked=metric.key == selected value=metric.key.clone() />
-                {icon(symbol)}<span>{metric.label.clone()}<small>{unit}</small></span>
-            </label>
-        }
-    }).collect_view();
-    view! { <fieldset class="entry-picker"><legend>"Metric"</legend><div class="metric-options">{options}</div></fieldset> }
+    let items: Vec<PickerItem> = metrics
+        .iter()
+        .map(|metric| {
+            let icon_fn: fn() -> AnyView = match metric.key.as_str() {
+                "vocabulary" | "read_time" => || icon_any("book-open"),
+                "kanji" => || icon_any("layers"),
+                "grammar" => || icon_any("chart-line"),
+                "write_time" => || icon_any("square-pen"),
+                _ if metric.unit == "hours" => || icon_any("clock"),
+                _ => || icon_any("activity"),
+            };
+            let mut item = PickerItem::new(metric.key.clone(), metric.label.clone());
+            item.icon = Some(icon_fn);
+            item
+        })
+        .collect();
+    view! {
+        <SegmentedPicker name="metric" label="Metric" show_label=true required=true
+            items=items selected=selected.to_owned() />
+    }
 }

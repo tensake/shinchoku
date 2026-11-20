@@ -966,9 +966,14 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
     )
     .await;
     let page = String::from_utf8(page).unwrap();
-    assert!(page.contains(&format!("{}: 5", today.format("%d %b"))));
-    assert!(page.contains(&format!("{}: no activity", yesterday.format("%d %b"))));
-    assert_eq!(page.matches("class=\"chart-label chart-value\"").count(), 1);
+    assert!(page.contains(&format!(
+        "<th scope=\"row\">{}</th><td>5</td>",
+        today.format("%d %b")
+    )));
+    assert!(page.contains(&format!(
+        "<th scope=\"row\">{}</th><td>0</td><td>no activity</td>",
+        yesterday.format("%d %b")
+    )));
     let page = expect(
         web(
             &app,
@@ -984,8 +989,14 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
     )
     .await;
     let page = String::from_utf8(page).unwrap();
-    assert!(page.contains(&format!("{}: 15", earlier.format("%d %b"))));
-    assert!(page.contains(&format!("{}: -5", today.format("%d %b"))));
+    assert!(page.contains(&format!(
+        "<th scope=\"row\">{}</th><td>15 pp</td>",
+        earlier.format("%d %b")
+    )));
+    assert!(page.contains(&format!(
+        "<th scope=\"row\">{}</th><td>-5 pp</td>",
+        today.format("%d %b")
+    )));
 
     let page = expect(
         web(
@@ -1356,8 +1367,14 @@ async fn checkpoints_replace_previous_totals_and_reconcile_opening_imports(db: P
     )
     .await;
     let dashboard = String::from_utf8(dashboard).unwrap();
-    assert!(dashboard.contains(&format!("{}: 1700", yesterday.format("%d %b"))));
-    assert!(dashboard.contains(&format!("{}: 2031", today.format("%d %b"))));
+    assert!(dashboard.contains(&format!(
+        "<th scope=\"row\">{}</th><td>1700</td>",
+        yesterday.format("%d %b")
+    )));
+    assert!(dashboard.contains(&format!(
+        "<th scope=\"row\">{}</th><td>2031</td>",
+        today.format("%d %b")
+    )));
     let graph = expect(
         web(&app, Method::GET, "/data", Some(cookie), None, "", PEER).await,
         StatusCode::OK,

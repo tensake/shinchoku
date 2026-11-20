@@ -1,3 +1,7 @@
+use aikyatchi::{
+    Badge, Button, ButtonSize, ButtonType, ButtonVariant, EmptyState, Field, Link, Notice, Section,
+    Table, Tone,
+};
 use chrono::NaiveDate;
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -7,7 +11,7 @@ use crate::{
     learning::{self, Filter, Metric, Page, Pagination},
 };
 
-use super::components::{amount, icon};
+use super::components::{amount, icon, link_button};
 
 const PAGE_SIZE: i64 = 10;
 
@@ -88,38 +92,42 @@ pub fn browser(
         let (label, unit) = metrics.iter().find(|metric| metric.key == entry.metric)
             .map_or((entry.metric.as_str(), "count"), |metric| (metric.label.as_str(), metric.unit.as_str()));
         let label = label.to_owned();
-        let kind = if unit == "percentage" {
-            "Snapshot"
+        let (kind, tone) = if unit == "percentage" {
+            ("Snapshot", Tone::Info)
         } else if learning::is_checkpoint(&entry.source, &entry.metadata) {
-            "Checkpoint"
+            ("Checkpoint", Tone::Info)
         } else if entry.metadata["baseline"].as_bool() == Some(true) {
-            "Opening import"
+            ("Opening import", Tone::Neutral)
         } else {
-            "Addition"
+            ("Addition", Tone::Success)
         };
         let action = filters.link(&format!("/entries/{}/delete", entry.id), filters.offset, false);
         let note = entry.metadata["note"].as_str().map(str::to_owned);
         view! {
             <tr>
-                <th scope="row">{label}
-                    <small class="entry-description">{kind}" / "{entry.source}" / "{entry.language}</small>
+                <th scope="row">
+                    <div class="entry-title-cell">
+                        <span>{label}</span>
+                        <Badge tone=tone>{kind}</Badge>
+                    </div>
+                    <small class="entry-description">{entry.source}" / "{entry.language}</small>
                     {note.map(|note| view! { <small class="entry-note">{note}</small> })}
                 </th>
-                <td>{amount(Some(entry.amount), unit)}</td>
-                <td><time datetime=entry.occurred_at.to_rfc3339()>
+                <td data-align="end">{amount(Some(entry.amount), unit)}</td>
+                <td data-nowrap=""><time datetime=entry.occurred_at.to_rfc3339()>
                     {entry.occurred_at.format("%d %b %Y, %H:%M").to_string()}
                 </time></td>
                 <td>
                     <form method="post" action=action>
-                        <button type="submit" class="button entry-delete-button" data-confirm-delete="" hidden
+                        <button type="submit" class="ak-button entry-delete-button" data-variant="ghost" data-size="sm" data-icon-only="" data-confirm-delete="" hidden
                             aria-label="Delete entry" title="Delete entry">
-                            <span class="delete-idle-icon">{icon("trash")}</span>
-                            <span class="delete-confirm-icon">{icon("check")}</span>
+                            <span class="ak-button-icon delete-idle-icon" aria-hidden="true">{icon("trash")}</span>
+                            <span class="ak-button-icon delete-confirm-icon" aria-hidden="true">{icon("check")}</span>
                         </button>
                         <noscript>
                             <details class="danger entry-delete">
                                 <summary>"Delete"</summary>
-                                <button type="submit" class="button danger-button">"Permanently delete"</button>
+                                <Button variant=ButtonVariant::Danger size=ButtonSize::Small kind=ButtonType::Submit>"Permanently delete"</Button>
                             </details>
                         </noscript>
                     </form>
@@ -128,36 +136,58 @@ pub fn browser(
         }
     }).collect_view();
     view! {
-        <section id="entries" class="entry-browser panel padded" aria-labelledby="entries-heading">
-            <h3 id="entries-heading">"Browse entries"</h3>
-            {deleted.then(|| view! { <p class="notice" role="status">"Learning entry deleted."</p> })}
-            <form action="/entries#entries" method="get" class="filter-grid" data-auto-submit="" data-live-filter="entry-results">
-                <label>"Search entries"<input name="q" type="search" data-live-search="" maxlength="120" value=filters.q.unwrap_or_default()
-                    placeholder="Amount, note, or entry ID" /></label>
-                <label>"Metric"<select name="metric"><option value="">"All metrics"</option>{metric_options}</select></label>
-                <label>"Source"<input name="source" maxlength="64" value=filters.source.unwrap_or_default() placeholder="manual" /></label>
-                <label>"Language"<input name="language" maxlength="35" value=filters.language.unwrap_or_default() placeholder="ja" /></label>
-                <label>"From (UTC)"<input name="from" type="date" value=filters.from.unwrap_or_default() /></label>
-                <label>"Before (UTC)"<input name="to" type="date" value=filters.to.unwrap_or_default() /></label>
-                <button class="button" type="submit" data-filter-submit="">"Filter"</button>
-                <a href="/entries#entries">"Clear filters"</a>
-            </form>
-            <div id="entry-results">
-            {if no_entries {
-                view! { <p class="muted">"No entries match these filters."</p> }.into_any()
-            } else {
-                view! { <div class="table-wrap"><table>
-                    <thead><tr><th>"Entry"</th><th>"Amount"</th><th>"Time (UTC)"</th><th>"Actions"</th></tr></thead>
-                    <tbody>{rows}</tbody>
-                </table></div> }.into_any()
-            }}
-            {(previous.is_some() || next.is_some()).then(|| view! {
-                <nav class="pagination" aria-label="Entry pages">
-                    {previous.map(|url| view! { <a class="button" href=url>"Previous"</a> })}
-                    {next.map(|url| view! { <a class="button" href=url>"Next"</a> })}
-                </nav>
-            })}
+        <Section class="entry-browser" title="Browse entries">
+            <div id="entries" class="ak-stack">
+                {deleted.then(|| view! { <Notice tone=Tone::Success announce=true>"Learning entry deleted."</Notice> })}
+                <form action="/entries#entries" method="get" class="filter-grid" data-auto-submit="" data-live-filter="entry-results">
+                    <Field label="Search entries">
+                        <input class="ak-input" name="q" type="search" data-live-search="" maxlength="120" value=filters.q.unwrap_or_default()
+                            placeholder="Amount, note, or entry ID" />
+                    </Field>
+                    <Field label="Metric">
+                        <select class="ak-input" name="metric"><option value="">"All metrics"</option>{metric_options}</select>
+                    </Field>
+                    <Field label="Source">
+                        <input class="ak-input" name="source" maxlength="64" value=filters.source.unwrap_or_default() placeholder="manual" />
+                    </Field>
+                    <Field label="Language">
+                        <input class="ak-input" name="language" maxlength="35" value=filters.language.unwrap_or_default() placeholder="ja" />
+                    </Field>
+                    <Field label="From (UTC)">
+                        <input class="ak-input" name="from" type="date" value=filters.from.unwrap_or_default() />
+                    </Field>
+                    <Field label="Before (UTC)">
+                        <input class="ak-input" name="to" type="date" value=filters.to.unwrap_or_default() />
+                    </Field>
+                    <button class="ak-button" data-variant="secondary" type="submit" data-filter-submit="">"Filter"</button>
+                    <Link href="/entries#entries">"Clear filters"</Link>
+                </form>
+                <div id="entry-results" class="ak-stack">
+                    {if no_entries {
+                        view! { <EmptyState title="No entries match these filters." /> }.into_any()
+                    } else {
+                        view! {
+                            <Table label="Learning entries"
+                                head=|| view! {
+                                    <tr>
+                                        <th scope="col">"Entry"</th>
+                                        <th scope="col" data-align="end">"Amount"</th>
+                                        <th scope="col">"Time (UTC)"</th>
+                                        <th scope="col">"Actions"</th>
+                                    </tr>
+                                }>
+                                {rows}
+                            </Table>
+                        }.into_any()
+                    }}
+                    {(previous.is_some() || next.is_some()).then(|| view! {
+                        <nav class="ak-cluster pagination" aria-label="Entry pages">
+                            {previous.map(|url| link_button(url, ButtonVariant::Secondary, ButtonSize::Small, "Previous"))}
+                            {next.map(|url| link_button(url, ButtonVariant::Secondary, ButtonSize::Small, "Next"))}
+                        </nav>
+                    })}
+                </div>
             </div>
-        </section>
+        </Section>
     }
 }

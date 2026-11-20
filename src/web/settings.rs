@@ -1,5 +1,9 @@
 use std::net::SocketAddr;
 
+use aikyatchi::{
+    Button, ButtonSize, ButtonType, ButtonVariant, Checkbox, Divider, Field, Link, NavItem,
+    NavList, Notice, PickerItem, Section, SegmentedPicker, ThemeId, ThemeSelector, Tone,
+};
 use axum::{
     Form, Json,
     extract::{ConnectInfo, Multipart, OriginalUri, Path, Query, State},
@@ -12,7 +16,7 @@ use uuid::Uuid;
 
 use super::{
     UiResult,
-    components::{frame, heading, icon, shell},
+    components::{frame, heading, icon, link_button, shell},
     entries::{self, EntryFilters},
     guard,
     manual::{self, ManualEntry},
@@ -22,7 +26,7 @@ use crate::{
     App,
     api::Sharing,
     auth::{self, Identity, Profile, Web},
-    backup::{self, Settings, THEMES},
+    backup::{self, Settings},
     error::Error,
     learning::{self, Metric},
     progress,
@@ -38,7 +42,7 @@ const TABS: &[(&str, &str)] = &[
 ];
 
 #[derive(Deserialize)]
-pub struct Notice {
+pub struct NoticeQuery {
     saved: Option<bool>,
     entry_added: Option<bool>,
     entry_deleted: Option<bool>,
@@ -48,7 +52,7 @@ pub struct Notice {
 pub async fn page(
     Web(identity): Web,
     OriginalUri(uri): OriginalUri,
-    Query(notice): Query<Notice>,
+    Query(notice): Query<NoticeQuery>,
 ) -> UiResult<Response> {
     let tab = uri
         .path()
@@ -73,19 +77,25 @@ fn render_page(
     let message = error.as_ref().map(|error| {
         if error.status == StatusCode::UNAUTHORIZED {
             "The current password could not be verified. Enter the password you used to sign in."
+                .to_owned()
         } else {
-            error.message.as_str()
+            error.message.clone()
         }
     });
     let html = if initial {
+        let form = password_form(user, true, message);
         let body = view! {
-            <main class="login-shell"><section class="panel login-panel">
-                <div class="login-brand">{icon("shield")}"Account setup"</div>
-                <h1>"Change your password"</h1>
-                <p>"Enter the temporary password you used to sign in, then choose a new password."</p>
-                {password_form(user, true, message)}
-                <form method="post" action="/logout"><button class="button" type="submit">"Sign out"</button></form>
-            </section></main>
+            <main class="login-shell">
+                <Section class="login-panel">
+                    <div class="login-brand">{icon("shield")}<span>"Account setup"</span></div>
+                    <h1>"Change your password"</h1>
+                    <p>"Enter the temporary password you used to sign in, then choose a new password."</p>
+                    {form}
+                    <form method="post" action="/logout">
+                        <Button variant=ButtonVariant::Secondary kind=ButtonType::Submit>"Sign out"</Button>
+                    </form>
+                </Section>
+            </main>
         };
         frame("Change password", &user.theme, body)
     } else {
@@ -102,7 +112,7 @@ fn settings_page(
     user: &Profile,
     tab: &str,
     saved: Option<&'static str>,
-    message: Option<&str>,
+    message: Option<String>,
     data_content: Option<AnyView>,
 ) -> UiResult<axum::response::Html<String>> {
     let title = TABS
@@ -110,16 +120,19 @@ fn settings_page(
         .find(|(key, _)| *key == tab)
         .map(|(_, title)| *title)
         .ok_or_else(Error::missing)?;
-    let tabs = TABS.iter().map(|&(key, title)| view! {
-        <a href=format!("/settings/{key}") aria-current=(key == tab).then_some("page")>{title}</a>
-    }).collect_view();
+    let nav_items: Vec<NavItem> = TABS
+        .iter()
+        .map(|&(key, label)| NavItem::new(key, label, format!("/settings/{key}")))
+        .collect();
     let contents = match tab {
         "profile" => profile_form(user).into_any(),
         "appearance" => appearance_form(user).into_any(),
         "sharing" => sharing_form(user).into_any(),
         "password" if user.client_salt.is_some() => view! {
-            <p>"Change your account password from Log encryption."</p>
-            <a class="button" href="/settings/data#log-encryption">"Open Log encryption"</a>
+            <div class="ak-stack">
+                <p>"Change your account password from Log encryption."</p>
+                <div>{link_button("/settings/data#log-encryption", ButtonVariant::Secondary, ButtonSize::Medium, "Open Log encryption")}</div>
+            </div>
         }
         .into_any(),
         "password" => password_form(user, false, message).into_any(),
@@ -129,12 +142,13 @@ fn settings_page(
     let body = view! {
         {heading("Settings", "Manage your profile, preferences and data.")}
         <div class="settings-layout">
-            <nav class="settings-tabs" data-nav-indicator="settings" aria-label="Settings">{tabs}</nav>
-            <section class="panel padded settings-panel">
-                <h2>{title}</h2>
-                {saved.map(|message| view! { <p class="notice" role="status">{message}</p> })}
-                {contents}
-            </section>
+            <NavList class="settings-tabs" label="Settings" items=nav_items current=tab.to_owned() />
+            <Section class="settings-panel" title=title>
+                <div class="ak-stack">
+                    {saved.map(|message| view! { <Notice tone=Tone::Success announce=true>{message}</Notice> })}
+                    {contents}
+                </div>
+            </Section>
         </div>
     };
     Ok(shell(user, "settings", "Settings", body))
@@ -143,7 +157,7 @@ fn settings_page(
 pub async fn data(
     State(app): State<App>,
     Web(identity): Web,
-    Query(notice): Query<Notice>,
+    Query(notice): Query<NoticeQuery>,
 ) -> UiResult<Response> {
     let identity = match guard(identity, false) {
         Ok(identity) => identity,
@@ -156,11 +170,17 @@ pub async fn data(
             .await?;
     let has_encrypted = crate::private_logs::has_entries(&app.db, user.id).await?;
     let content = view! {
-        <p class="muted">"Add and browse learning records in "<a href="/entries">"Entries"</a>"."</p>
-        {private_logs::preference(user, has_encrypted)}
-        {data_form(metrics, removed)}
-        {account_data(user)}
-    }.into_any();
+        <div class="ak-stack">
+            <p class="muted">"Add and browse learning records in "<Link href="/entries">"Entries"</Link>"."</p>
+            <Divider />
+            {private_logs::preference(user, has_encrypted)}
+            <Divider />
+            {data_form(metrics, removed)}
+            <Divider />
+            {account_data(user)}
+        </div>
+    }
+    .into_any();
     let saved = if notice.data_deleted.unwrap_or(false) {
         Some("Learning and telemetry data deleted.")
     } else {
@@ -172,7 +192,7 @@ pub async fn data(
 pub async fn entry_page(
     State(app): State<App>,
     Web(identity): Web,
-    Query(notice): Query<Notice>,
+    Query(notice): Query<NoticeQuery>,
     Query(filters): Query<EntryFilters>,
 ) -> UiResult<Response> {
     let identity = match guard(identity, false) {
@@ -217,16 +237,16 @@ async fn render_entries(
     let status = error.as_ref().map_or(StatusCode::OK, |error| error.status);
     let encrypted = user.private_logs_enabled;
     let has_encrypted = crate::private_logs::has_entries(&app.db, user.id).await?;
-    let error_message = error.as_ref().map(|error| error.message.as_str());
-    let form = (!encrypted).then(|| manual::form(&metrics, entry, error_message));
+    let error_message = error.as_ref().map(|error| error.message.clone());
+    let form = (!encrypted).then(|| manual::form(&metrics, entry, error_message.clone()));
     let manual_encrypted = (encrypted || has_encrypted)
         .then(|| private_logs::encrypted_entries(encrypted.then_some(metrics.as_slice()), user));
     let events = events.await?;
     let browser = entries::browser(&metrics, filters, events, deleted);
     let content = view! {
         {heading("Entries", "")}
-        {saved.map(|message| view! { <p class="notice" role="status">{message}</p> })}
-        {encrypted.then_some(error_message).flatten().map(|message| view! { <p role="alert">{message}</p> })}
+        {saved.map(|message| view! { <Notice tone=Tone::Success announce=true>{message}</Notice> })}
+        {encrypted.then_some(error_message).flatten().map(|message| view! { <Notice tone=Tone::Danger announce=true>{message}</Notice> })}
         {form}
         {manual_encrypted}
         {browser}
@@ -288,12 +308,20 @@ pub async fn delete_entry(
 
 fn account_data(user: &Profile) -> impl IntoView + use<> {
     view! {
-        <section class="settings-data-section">
-            <h3>"Export account data"</h3>
-            <p class="muted">"Download your profile, preferences, learning and telemetry records as a ZIP."</p>
-            <a class="button" href="/settings/backup/data.zip">{icon("download")}"Download account data"</a>
+        <section class="settings-data-section ak-stack">
+            <div>
+                <h3>"Export account data"</h3>
+                <p class="muted">"Download your profile, preferences, learning and telemetry records as a ZIP."</p>
+            </div>
+            <div>
+                {link_button("/settings/backup/data.zip", ButtonVariant::Secondary, ButtonSize::Medium, view! {
+                    <span class="ak-button-icon" aria-hidden="true">{icon("download")}</span>
+                    <span>"Download account data"</span>
+                })}
+            </div>
         </section>
-        <section class="account-danger">
+        <Divider />
+        <section class="account-danger ak-stack">
             <h3>"Delete data or account"</h3>
             {deletion_control(user, false)}
             {if user.is_admin {
@@ -326,21 +354,28 @@ fn deletion_control(user: &Profile, account: bool) -> impl IntoView + use<> {
     let plain_fallback = salt.is_none();
     let confirmation = move |modal: bool| {
         view! {
-            <form class="stack" method="post" action=action data-password-confirmation=""
+            <form class="ak-stack" method="post" action=action data-password-confirmation=""
                 data-client-salt=salt.clone()>
                 <p class="muted">{description}</p>
-                <label>"Current password"<input name="password" type="password" autocomplete="current-password" maxlength="1024" required /></label>
-                <p class="notice error deletion-status" role="alert"></p>
+                <Field label="Current password">
+                    <input class="ak-input" name="password" type="password" autocomplete="current-password" maxlength="1024" required />
+                </Field>
+                <p class="ak-notice deletion-status" data-tone="danger" role="alert"></p>
                 <div class="confirmation-actions">
-                    {modal.then(|| view! { <button class="button" type="button" data-close-dialog="" autofocus>"Cancel"</button> })}
-                    <button type="submit" class="button danger-button">{title}</button>
+                    {modal.then(|| view! {
+                        <button class="ak-button" data-variant="secondary" type="button" data-close-dialog="" autofocus>"Cancel"</button>
+                    })}
+                    <Button variant=ButtonVariant::Danger kind=ButtonType::Submit>{title}</Button>
                 </div>
             </form>
         }
     };
     view! {
         <div>
-            <button type="button" class="button danger-button" data-open-dialog=id hidden>{icon("trash")}{title}</button>
+            <button type="button" class="ak-button" data-variant="danger" data-open-dialog=id hidden>
+                <span class="ak-button-icon" aria-hidden="true">{icon("trash")}</span>
+                <span>{title}</span>
+            </button>
             <dialog id=id class="confirmation-dialog" aria-labelledby=heading>
                 <h3 id=heading.clone()>{title}</h3>
                 {confirmation(true)}
@@ -435,7 +470,7 @@ fn data_form(metrics: Vec<Metric>, removed: Vec<String>) -> impl IntoView {
                 <summary>"Remove"</summary>
                 <p>"This permanently deletes the metric and its events. Sources cannot add the key back until you allow it."</p>
                 <form action=format!("/settings/data/{}/remove", metric.key) method="post">
-                    <button type="submit" class="button danger-button">"Remove metric and events"</button>
+                    <Button variant=ButtonVariant::Danger size=ButtonSize::Small kind=ButtonType::Submit>"Remove metric and events"</Button>
                 </form>
             </details>
         </li>
@@ -448,18 +483,27 @@ fn data_form(metrics: Vec<Metric>, removed: Vec<String>) -> impl IntoView {
                 <li>
                     <code>{key.clone()}</code>
                     <form action=format!("/settings/data/{key}/allow") method="post">
-                        <button type="submit" class="button">"Allow logging again"</button>
+                        <Button variant=ButtonVariant::Secondary size=ButtonSize::Small kind=ButtonType::Submit>"Allow logging again"</Button>
                     </form>
                 </li>
             }
         })
         .collect_view();
     view! {
-        <p class="muted">"Sources create custom metrics when they first log an event for a new key."</p>
-        <h3>"Custom metrics"</h3>
-        {empty.then(|| view! { <p class="muted">"Your sources have yet to log any custom metrics."</p> })}
-        <ul class="metric-settings">{active_rows}</ul>
-        {has_removed.then(|| view! { <h3>"Removed metrics"</h3><ul class="metric-settings">{removed_rows}</ul> })}
+        <div class="ak-stack">
+            <div>
+                <h3>"Custom metrics"</h3>
+                <p class="muted">"Sources create custom metrics when they first log an event for a new key."</p>
+            </div>
+            {empty.then(|| view! { <p class="muted">"Your sources have yet to log any custom metrics."</p> })}
+            <ul class="metric-settings">{active_rows}</ul>
+            {has_removed.then(|| view! {
+                <div class="ak-stack">
+                    <h3>"Removed metrics"</h3>
+                    <ul class="metric-settings">{removed_rows}</ul>
+                </div>
+            })}
+        </div>
     }
 }
 
@@ -480,93 +524,143 @@ pub async fn update_metric(
     Ok(Redirect::to("/settings/data?saved=true").into_response())
 }
 
-fn profile_form(user: &Profile) -> impl IntoView {
-    let presets = progress::PRESETS.iter().map(|preset| view! {
-        <option selected=user.progress_preset == preset.key value=preset.key>{preset.key}</option>
-    }).collect_view();
+fn profile_form(user: &Profile) -> impl IntoView + use<> {
+    let preset_items: Vec<PickerItem> = progress::PRESETS
+        .iter()
+        .map(|preset| PickerItem::new(preset.key, preset.key))
+        .collect();
+    let username = user.username.clone();
+    let account_id = user.id.to_string();
+    let display_name = user.display_name.clone();
+    let language = user.language.clone();
+    let progress_preset = user.progress_preset.clone();
     view! {
-        <dl class="account-info">
-            <div><dt>"Username"</dt><dd><code>{user.username.clone()}</code></dd></div>
-            <div><dt>"Account ID"</dt><dd><code>{user.id.to_string()}</code></dd></div>
-        </dl>
-        <form class="stack form" method="post" action="/settings/profile">
-            <label>"Display name"<input name="display_name" value=user.display_name.clone() maxlength="80" required /></label>
-            <label>"Dashboard language"<input name="language" value=user.language.clone() maxlength="35" required />
-                <small>"Use a language tag such as ja or en. Sources can send their own language tag."</small>
-            </label>
-            <label>"Japanese progress preset"<select name="progress_preset">{presets}</select></label>
-            <button class="button primary" type="submit">"Save profile"</button>
+        <div class="ak-stack">
+            <dl class="account-info">
+                <div><dt>"Username"</dt><dd><code>{username}</code></dd></div>
+                <div><dt>"Account ID"</dt><dd><code>{account_id}</code></dd></div>
+            </dl>
+            <Divider />
+            <form class="ak-stack form" method="post" action="/settings/profile">
+                <Field label="Display name">
+                    <input class="ak-input" name="display_name" value=display_name maxlength="80" required />
+                </Field>
+                <Field label="Dashboard language"
+                    hint="Use a language tag such as ja or en. Sources can send their own language tag."
+                    hint_id="language-hint">
+                    <input class="ak-input" name="language" value=language maxlength="35" required aria-describedby="language-hint" />
+                </Field>
+                <SegmentedPicker name="progress_preset" label="Japanese progress preset" show_label=true
+                    items=preset_items selected=progress_preset />
+                <div>
+                    <Button variant=ButtonVariant::Primary kind=ButtonType::Submit>"Save profile"</Button>
+                </div>
+            </form>
+        </div>
+    }
+}
+
+fn legacy_theme_key(theme: ThemeId) -> &'static str {
+    match theme {
+        ThemeId::CatppuccinMocha => "catppuccin",
+        ThemeId::RosePineMain => "rose-pine",
+        _ => theme.key(),
+    }
+}
+
+fn appearance_form(user: &Profile) -> impl IntoView + use<> {
+    let current_theme = user.theme.parse::<ThemeId>().unwrap_or_default();
+    view! {
+        <form class="ak-stack" method="post" action="/settings/appearance" data-auto-submit="">
+            <ThemeSelector selected=current_theme name="theme"
+                description="Choose an appearance for your account. System follows your device."
+                themes=ThemeId::SHINCHOKU.to_vec()
+                form_value=legacy_theme_key />
+            <div>
+                <button class="ak-button" data-variant="primary" type="submit" data-filter-submit="">"Save appearance"</button>
+            </div>
         </form>
     }
 }
 
-fn appearance_form(user: &Profile) -> impl IntoView {
-    let themes = THEMES.iter().map(|&(key, label)| {
-        view! {
-            <label class="theme-option">
-                <span class="theme-preview" data-theme=key aria-hidden="true"><span></span><span></span></span>
-                <span class="theme-choice">
-                    <input type="radio" name="theme" checked=user.theme == key value=key />{label}
-                </span>
-            </label>
-        }
-    }).collect_view();
-    view! {
-        <form class="stack" method="post" action="/settings/appearance" data-auto-submit="">
-            <fieldset class="theme-fieldset">
-                <legend>"Theme"</legend>
-                <p class="muted">"Choose an appearance for your account. System follows your device."</p>
-                <div class="theme-options">{themes}</div>
-            </fieldset>
-            <button class="button primary" type="submit" data-filter-submit="">"Save appearance"</button>
-        </form>
-    }
-}
-
-fn sharing_form(user: &Profile) -> impl IntoView {
+fn sharing_form(user: &Profile) -> impl IntoView + use<> {
     let path = format!("/share/{}", user.id);
+    let public_share = user.public_share;
     view! {
-        <p class="muted">"Public sharing lets anyone with your link see your display name and totals for your dashboard language."</p>
-        <form class="stack form" method="post" action="/settings/sharing">
-            <label class="checkbox"><input type="checkbox" name="public_share" value="true" checked=user.public_share />"Enable public sharing"</label>
-            {user.public_share.then(|| view! { <a href=path>"Open public profile"{icon("arrow-right")}</a> })}
-            <button class="button primary" type="submit">"Save sharing"</button>
-        </form>
+        <div class="ak-stack">
+            <p class="muted">"Public sharing lets anyone with your link see your display name and totals for your dashboard language."</p>
+            <form class="ak-stack form" method="post" action="/settings/sharing">
+                <Checkbox name="public_share" value="true" label="Enable public sharing" checked=public_share />
+                {public_share.then(|| view! {
+                    <div><Link href=path><span>"Open public profile"</span>{icon("arrow-right")}</Link></div>
+                })}
+                <div>
+                    <Button variant=ButtonVariant::Primary kind=ButtonType::Submit>"Save sharing"</Button>
+                </div>
+            </form>
+        </div>
     }
 }
 
-fn password_form(user: &Profile, initial: bool, message: Option<&str>) -> impl IntoView + use<> {
+fn password_form(user: &Profile, initial: bool, message: Option<String>) -> impl IntoView + use<> {
     let current_label = if initial {
         "Temporary password"
     } else {
         "Current password"
     };
+    let username = user.username.clone();
     view! {
-        <form class="stack form" method="post" action="/settings/password">
-            <input type="hidden" name="username" autocomplete="username" value=user.username.clone() />
-            {message.map(|message| view! { <p class="notice error" role="alert">{message.to_owned()}</p> })}
-            <label>{current_label}<input name="current_password" type="password" autocomplete="current-password" maxlength="1024" required /></label>
-            <label>"New password"<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required />
-                <small>"Use at least 12 characters. Changing your password signs you out of all sessions."</small>
-            </label>
-            <label>"Confirm new password"<input name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></label>
-            <button class="button primary" type="submit">"Change password"</button>
+        <form class="ak-stack form" method="post" action="/settings/password">
+            <input type="hidden" name="username" autocomplete="username" value=username />
+            {message.map(|message| view! { <Notice tone=Tone::Danger announce=true>{message}</Notice> })}
+            <Field label=current_label>
+                <input class="ak-input" name="current_password" type="password" autocomplete="current-password" maxlength="1024" required />
+            </Field>
+            <Field label="New password"
+                hint="Use at least 12 characters. Changing your password signs you out of all sessions."
+                hint_id="password-hint">
+                <input class="ak-input" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required aria-describedby="password-hint" />
+            </Field>
+            <Field label="Confirm new password">
+                <input class="ak-input" name="confirm_password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required />
+            </Field>
+            <div>
+                <Button variant=ButtonVariant::Primary kind=ButtonType::Submit>"Change password"</Button>
+            </div>
         </form>
     }
 }
 
 fn backup_forms() -> impl IntoView {
     view! {
-        <div class="backup-actions">
-            <section><h3>"Export settings"</h3><p>"Download your display name, theme, language and progress preset as JSON."</p>
-                <a class="button" href="/settings/backup/settings.json">{icon("download")}"Download settings"</a></section>
-            <section><h3>"Import settings"</h3><p>"Apply preferences from a Shinchoku settings JSON file."</p>
-                <form class="stack form" method="post" action="/settings/backup/import" enctype="multipart/form-data">
-                    <label>"Settings file"<input type="file" name="settings" accept=".json,application/json" required /></label>
-                    <button class="button" type="submit">{icon("upload")}"Import settings"</button>
+        <div class="backup-actions ak-stack">
+            <section class="ak-stack">
+                <div>
+                    <h3>"Export settings"</h3>
+                    <p class="muted">"Download your display name, theme, language and progress preset as JSON."</p>
+                </div>
+                <div>
+                    {link_button("/settings/backup/settings.json", ButtonVariant::Secondary, ButtonSize::Medium, view! {
+                        <span class="ak-button-icon" aria-hidden="true">{icon("download")}</span>
+                        <span>"Download settings"</span>
+                    })}
+                </div>
+            </section>
+            <Divider />
+            <section class="ak-stack">
+                <div>
+                    <h3>"Import settings"</h3>
+                    <p class="muted">"Apply preferences from a Shinchoku settings JSON file."</p>
+                </div>
+                <form class="ak-stack form" method="post" action="/settings/backup/import" enctype="multipart/form-data">
+                    <Field label="Settings file">
+                        <input class="ak-input" type="file" name="settings" accept=".json,application/json" required />
+                    </Field>
+                    <div>
+                        <Button variant=ButtonVariant::Secondary kind=ButtonType::Submit icon=|| icon("upload")>"Import settings"</Button>
+                    </div>
                 </form>
             </section>
-
         </div>
     }
 }

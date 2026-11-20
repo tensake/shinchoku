@@ -1,3 +1,5 @@
+#![recursion_limit = "256"]
+
 mod api;
 mod auth;
 mod backup;
@@ -117,9 +119,16 @@ pub fn router(app: App) -> Router {
         )
         .merge(web::routes())
         .layer(axum::extract::DefaultBodyLimit::max(128 * 1024))
+        .layer(middleware::from_fn(reactive_owner))
         .layer(middleware::from_fn_with_state(app.clone(), transport))
         .layer(middleware::from_fn(security_headers))
         .with_state(app)
+}
+
+async fn reactive_owner(request: Request, next: Next) -> Response {
+    use leptos::prelude::{Owner, ScopedFuture};
+    let owner = Owner::new();
+    owner.with(|| ScopedFuture::new(next.run(request))).await
 }
 
 pub async fn serve(listener: tokio::net::TcpListener, app: App) -> std::io::Result<()> {

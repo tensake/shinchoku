@@ -12,6 +12,10 @@ mod telemetry;
 
 use std::net::SocketAddr;
 
+use aikyatchi::{
+    Button, ButtonSize, ButtonType, ButtonVariant, Field, Link, Markdown, NavItem, Notice, Section,
+    Tone, UnderlineNav,
+};
 use axum::{
     Form, Router,
     extract::{ConnectInfo, Path, State},
@@ -29,7 +33,7 @@ use crate::{
     error::Error,
     learning::{self, Filter},
 };
-use components::{frame, heading, icon, totals_table, wordmark};
+use components::{frame, heading, icon, link_button, totals_table, wordmark};
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -146,29 +150,35 @@ pub fn routes() -> Router<App> {
             }),
         )
         .route(
+            "/assets/aikyatchi.css",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    aikyatchi::STYLESHEET,
+                )
+            }),
+        )
+        .route(
+            "/assets/aikyatchi.js",
+            get(|| async {
+                (
+                    [(
+                        header::CONTENT_TYPE,
+                        "application/javascript; charset=utf-8",
+                    )],
+                    aikyatchi::BROWSER_MODULE,
+                )
+            }),
+        )
+        .route(
             "/assets/ui.js",
             get(|| async {
                 (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    [(
+                        header::CONTENT_TYPE,
+                        "application/javascript; charset=utf-8",
+                    )],
                     include_str!("../assets/ui.js"),
-                )
-            }),
-        )
-        .route(
-            "/assets/charts.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../assets/charts.js"),
-                )
-            }),
-        )
-        .route(
-            "/assets/vendor/chart.umd.min.js",
-            get(|| async {
-                (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../assets/vendor/chart.umd.min.js"),
                 )
             }),
         )
@@ -215,12 +225,15 @@ impl IntoResponse for UiError {
     fn into_response(self) -> Response {
         let error = self.0;
         let title = error.status.canonical_reason().unwrap_or("Request failed");
+        let message = error.message.clone();
         let content = view! {
-            <main class="login-shell"><section class="panel login-panel">
-                <h1>{title}</h1>
-                <p>{error.message.clone()}</p>
-                <a class="button" href="/">"Return to dashboard"</a>
-            </section></main>
+            <main class="login-shell">
+                <Section class="login-panel">
+                    <h1>{title}</h1>
+                    <p>{message}</p>
+                    {link_button("/", ButtonVariant::Secondary, ButtonSize::Medium, "Return to dashboard")}
+                </Section>
+            </main>
         };
         let mut response = (error.status, frame(title, "dark", content)).into_response();
         error.apply_retry_header(&mut response);
@@ -251,20 +264,30 @@ fn with_cookie(response: impl IntoResponse, cookie: String) -> UiResult<Response
 fn login_page(message: Option<String>, changed: bool) -> Html<String> {
     let body = view! {
         <main class="login-shell">
-            <section class="panel login-panel">
+            <Section class="login-panel">
                 <div class="login-brand">{wordmark()}<span>"Shinchoku"</span></div>
                 <header><h1>"Sign in"</h1><p>"Track your language learning progress."</p></header>
-                {changed.then(|| view! { <p class="notice" role="status">"Password updated. Sign in with your new password."</p> })}
-                {message.map(|message| view! { <p class="notice error" role="alert">{message}</p> })}
-                <form id="login-form" class="stack form" action="/login" method="post">
-                    <label>"Username"<input name="username" autocomplete="username" maxlength="40" required /></label>
-                    <label>"Password"<input id="login-password" type="password" autocomplete="current-password" maxlength="1024" required /></label>
-                    <button class="button primary" type="submit">"Sign in"{icon("arrow-right")}</button>
+                {changed.then(|| view! {
+                    <Notice tone=Tone::Success announce=true>"Password updated. Sign in with your new password."</Notice>
+                })}
+                {message.map(|message| view! {
+                    <Notice tone=Tone::Danger announce=true>{message}</Notice>
+                })}
+                <form id="login-form" class="ak-stack form" action="/login" method="post">
+                    <Field label="Username">
+                        <input class="ak-input" name="username" autocomplete="username" maxlength="40" required />
+                    </Field>
+                    <Field label="Password">
+                        <input class="ak-input" id="login-password" name="password" type="password" autocomplete="current-password" maxlength="1024" required />
+                    </Field>
+                    <Button variant=ButtonVariant::Primary kind=ButtonType::Submit class="login-submit">
+                        <span>"Sign in"</span>{icon("arrow-right")}
+                    </Button>
                 </form>
                 <p id="login-status" role="alert"></p>
                 <noscript>"Enable JavaScript to sign in."</noscript>
-                <a class="login-docs" href="/docs">"Documentation"</a>
-            </section>
+                <Link class="login-docs" href="/docs">"Documentation"</Link>
+            </Section>
         </main>
     };
     frame("Sign in", "dark", body)
@@ -361,7 +384,7 @@ async fn shared(State(app): State<App>, Path(id): Path<Uuid>) -> UiResult<Html<S
     let body = view! {
         <main class="standalone">
             {heading(&title, &format!("Public totals for {}", profile.language))}
-            <section class="panel">{totals_table(totals)}</section>
+            <Section>{totals_table(totals)}</Section>
         </main>
     };
     Ok(frame(&title, &profile.theme, body))
@@ -383,16 +406,16 @@ async fn docs(Web(identity): Web, Path(page): Path<String>) -> UiResult<Html<Str
         .iter()
         .find(|(key, _, _)| *key == page)
         .ok_or_else(Error::missing)?;
-    let mut contents = String::new();
-    let parser = pulldown_cmark::Parser::new_ext(source, pulldown_cmark::Options::ENABLE_TABLES);
-    pulldown_cmark::html::push_html(&mut contents, parser);
-    let navigation = DOCS.iter().map(|(key, label, _)| view! {
-        <a href=format!("/docs/{key}") aria-current=(*key == page).then_some("page")>{*label}</a>
-    }).collect_view();
+    let items: Vec<NavItem> = DOCS
+        .iter()
+        .map(|(key, label, _)| NavItem::new(*key, *label, format!("/docs/{key}")))
+        .collect();
     let contents = view! {
-        <div class="docs-layout">
-            <nav class="settings-tabs docs-nav" data-nav-indicator="docs" aria-label="Documentation pages">{navigation}</nav>
-            <article class="panel prose" inner_html=contents></article>
+        <div class="ak-stack">
+            <UnderlineNav label="Documentation pages" items=items current=page />
+            <Section class="prose">
+                <Markdown source=(*source).to_owned() />
+            </Section>
         </div>
     };
     Ok(
@@ -402,7 +425,10 @@ async fn docs(Web(identity): Web, Path(page): Path<String>) -> UiResult<Html<Str
                 title,
                 "dark",
                 view! {
-                    <main class="standalone"><p class="docs-brand"><a href="/" aria-label="Shinchoku">{wordmark()}</a></p>{contents}</main>
+                    <main class="standalone">
+                        <p class="docs-brand"><a href="/" aria-label="Shinchoku">{wordmark()}</a></p>
+                        {contents}
+                    </main>
                 },
             ),
         },

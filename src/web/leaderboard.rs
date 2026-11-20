@@ -1,3 +1,7 @@
+use aikyatchi::{
+    Button, ButtonSize, ButtonType, ButtonVariant, Checkbox, EmptyState, Field, PickerItem,
+    Section, SegmentedPicker, Table,
+};
 use axum::{
     Form,
     extract::{Query, State},
@@ -38,10 +42,10 @@ pub async fn page(
         let selected = board.metric == metric.key;
         view! { <option value=metric.key selected=selected>{format!("{} ({})", metric.label, metric.unit)}</option> }
     }).collect_view();
-    let periods = [
-        (Period::Day, "Daily"),
-        (Period::Month, "Monthly"),
-        (Period::Year, "Yearly"),
+    let period_items = vec![
+        PickerItem::new(Period::Day.name(), "Daily"),
+        PickerItem::new(Period::Month.name(), "Monthly"),
+        PickerItem::new(Period::Year.name(), "Yearly"),
     ];
     let empty = board.rows.is_empty();
     let rows = board
@@ -53,43 +57,64 @@ pub async fn page(
                 "percentage" => format!("{:.1}%", row.amount),
                 _ => format!("{:.0}", row.amount),
             };
-            view! { <tr><td>{row.place}</td><th scope="row">{row.name}</th><td>{amount}</td></tr> }
+            view! {
+                <tr>
+                    <td data-align="end">{row.place}</td>
+                    <th scope="row">{row.name}</th>
+                    <td data-align="end">{amount}</td>
+                </tr>
+            }
         })
         .collect_view();
     let selected_metric = board.metric;
+    let period_label = format!("{} to {} · {}", board.since, board.through, user.language);
+    let participating = board.participating;
+    let period_owned = period.to_owned();
     let body = view! {
         {heading("Leaderboard", "Compare activity shared by learners on this server. Periods start at midnight UTC.")}
-        <section class="panel leaderboard">
+        <Section class="leaderboard">
             <div class="section-heading leaderboard-heading">
-                <div><h2>"Rankings"</h2><p id="ranking-period">{format!("{} to {} · {}", board.since, board.through, user.language)}</p></div>
+                <div><h2>"Rankings"</h2><p id="ranking-period">{period_label}</p></div>
                 <div class="leaderboard-controls">
-            <form class="filter-grid" action="/leaderboard" data-auto-submit="" data-live-filter="ranking-period rankings">
-
-                <label>"Period"<select name="period">
-                    {periods.into_iter().map(|(p, label)| view! { <option value=p.name() selected=p.name()==period>{label}</option> }).collect_view()}
-                </select></label>
-                <label>"Metric"<select name="metric">{metric_options}</select></label>
-                <button class="button" type="submit" data-filter-submit="">"Show rankings"</button>
-            </form>
-            <details class="leaderboard-participation">
-                <summary class="button">"Participation"</summary>
-                <form class="stack" method="post" action="/leaderboard">
-                    <input type="hidden" name="period" value=period />
-                    <input type="hidden" name="metric" value=selected_metric />
-                    <label class="checkbox"><input type="checkbox" name="enabled" value="true" checked=board.participating />"Include my activity"</label>
-                    <p class="muted">"Joining shares your display name and metric totals for ranking periods, including existing activity in those periods."</p>
-                    <button type="submit" class="button">"Save preference"</button>
-                </form>
-            </details>
+                    <form class="filter-grid" action="/leaderboard" data-auto-submit="" data-live-filter="ranking-period rankings">
+                        <SegmentedPicker name="period" label="Period" size=ButtonSize::Small
+                            items=period_items selected=period_owned.clone() />
+                        <Field label="Metric">
+                            <select class="ak-input" name="metric">{metric_options}</select>
+                        </Field>
+                        <button class="ak-button" data-variant="secondary" data-size="sm" type="submit" data-filter-submit="">"Show rankings"</button>
+                    </form>
+                    <details class="leaderboard-participation">
+                        <summary class="ak-button" data-variant="secondary" data-size="sm">"Participation"</summary>
+                        <form class="ak-stack" method="post" action="/leaderboard">
+                            <input type="hidden" name="period" value=period_owned />
+                            <input type="hidden" name="metric" value=selected_metric />
+                            <Checkbox name="enabled" value="true" label="Include my activity" checked=participating />
+                            <p class="muted">"Joining shares your display name and metric totals for ranking periods, including existing activity in those periods."</p>
+                            <Button variant=ButtonVariant::Primary size=ButtonSize::Small kind=ButtonType::Submit>"Save preference"</Button>
+                        </form>
+                    </details>
                 </div>
             </div>
-            <div id="rankings">
-            {empty.then(|| view! { <p class="empty">"No shared activity for this period and metric."</p> })}
-            <div class="table-wrap"><table>
-                <thead><tr><th>"Rank"</th><th>"Learner"</th><th>"Amount"</th></tr></thead><tbody>{rows}</tbody>
-            </table></div>
+            <div id="rankings" class="ak-stack">
+                {if empty {
+                    view! { <EmptyState title="No shared activity for this period and metric." /> }.into_any()
+                } else {
+                    view! {
+                        <Table label="Leaderboard rankings"
+                            head=|| view! {
+                                <tr>
+                                    <th scope="col" data-align="end">"Rank"</th>
+                                    <th scope="col">"Learner"</th>
+                                    <th scope="col" data-align="end">"Amount"</th>
+                                </tr>
+                            }>
+                            {rows}
+                        </Table>
+                    }.into_any()
+                }}
             </div>
-        </section>
+        </Section>
     };
     Ok(shell(&user, "leaderboard", "Leaderboard", body).into_response())
 }

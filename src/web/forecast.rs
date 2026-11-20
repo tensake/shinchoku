@@ -1,3 +1,4 @@
+use aikyatchi::{Badge, Button, ButtonType, ButtonVariant, Field, Section, Table, Tone};
 use chrono::{Days, NaiveDate, Utc};
 use leptos::prelude::*;
 use rust_decimal::{Decimal, prelude::ToPrimitive};
@@ -141,19 +142,35 @@ pub async fn panel(
                 .days(words.into())
                 .zip(kanji.days(characters.into()))
                 .map(|(words, kanji)| words.max(kanji));
+            let estimate = forecast_date(vocabulary.today, days);
             view! {
-                <tr><th scope="row">{name}</th><td>{words}</td><td>{characters}</td>
-                <td>{forecast_date(vocabulary.today, days)}</td></tr>
+                <tr>
+                    <th scope="row"><Badge tone=Tone::Info>{name}</Badge></th>
+                    <td data-align="end">{words}</td>
+                    <td data-align="end">{characters}</td>
+                    <td>{estimate}</td>
+                </tr>
             }
         })
         .collect_view();
         Some(view! {
-            <h3>"JLPT study milestones"</h3>
-            <p class="muted">"A milestone date estimates when both study targets will be met. The targets are approximate. Exam readiness also depends on grammar, reading and listening."</p>
-            <div class="table-wrap"><table>
-                <thead><tr><th>"Level"</th><th>"Word target"</th><th>"Kanji target"</th><th>"Estimated milestone"</th></tr></thead>
-                <tbody>{rows}</tbody>
-            </table></div>
+            <div class="ak-stack">
+                <div>
+                    <h3>"JLPT study milestones"</h3>
+                    <p class="muted">"A milestone date estimates when both study targets will be met. The targets are approximate. Exam readiness also depends on grammar, reading and listening."</p>
+                </div>
+                <Table label="JLPT study milestones"
+                    head=|| view! {
+                        <tr>
+                            <th scope="col">"Level"</th>
+                            <th scope="col" data-align="end">"Word target"</th>
+                            <th scope="col" data-align="end">"Kanji target"</th>
+                            <th scope="col">"Estimated milestone"</th>
+                        </tr>
+                    }>
+                    {rows}
+                </Table>
+            </div>
         })
     } else {
         None
@@ -161,18 +178,23 @@ pub async fn panel(
     let metric = metric.to_owned();
     let label = selected.label;
     Ok(view! {
-        <section class="panel padded" id="forecasts">
-            <h2>"Learning forecasts"</h2>
-            <p class="muted">"Estimates use up to 90 days of net growth, including days without activity. They appear after at least two weeks of data with a positive pace."</p>
-            {milestones}
-            <h3>{format!("{label} goal")}</h3>
-            <form class="filter-grid" action="/data#forecasts">
-                <input type="hidden" name="chart_metric" value=metric />
-                <label>{format!("Target ({})", selected.unit)}<input type="number" name="target" min="0.000001" step="any" required value=target.map(|value| value.to_string()).unwrap_or_default() /></label>
-                <button class="button" type="submit">"Estimate date"</button>
-                {result.map(|result| view! { <output>{result}</output> })}
-            </form>
-        </section>
+        <Section title="Learning forecasts"
+            description="Estimates use up to 90 days of net growth, including days without activity. They appear after at least two weeks of data with a positive pace.">
+            <div id="forecasts" class="ak-stack">
+                {milestones}
+                <div class="ak-stack">
+                    <h3>{format!("{label} goal")}</h3>
+                    <form class="filter-grid" action="/data#forecasts">
+                        <input type="hidden" name="chart_metric" value=metric />
+                        <Field label=format!("Target ({})", selected.unit)>
+                            <input class="ak-input" type="number" name="target" min="0.000001" step="any" required value=target.map(|value| value.to_string()).unwrap_or_default() />
+                        </Field>
+                        <Button variant=ButtonVariant::Secondary kind=ButtonType::Submit>"Estimate date"</Button>
+                        {result.map(|result| view! { <output class="forecast-output"><Badge tone=Tone::Info>{result}</Badge></output> })}
+                    </form>
+                </div>
+            </div>
+        </Section>
     })
 }
 

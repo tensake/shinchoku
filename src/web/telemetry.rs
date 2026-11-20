@@ -1,3 +1,7 @@
+use aikyatchi::{
+    Badge, ButtonSize, ButtonVariant, Counter, CounterOptions, EmptyState, Field, Link, Section,
+    Table, Tone,
+};
 use axum::{
     extract::{Path, Query, State},
     response::{IntoResponse, Response},
@@ -15,7 +19,7 @@ use crate::{
 
 use super::{
     UiResult,
-    components::{heading, icon, shell},
+    components::{heading, icon, link_button, shell, stat_section},
     guard,
 };
 
@@ -43,50 +47,75 @@ pub async fn dashboard(
             }
         ),
     )?;
-    let filter = &scope.filter;
-    let cards = [
-        ("Recorded activity", duration(summary.totals.active_ms)),
-        ("Pauses", summary.totals.pause_count.to_string()),
-        ("Paused time", duration(summary.totals.paused_ms)),
-        ("Terms mined", summary.totals.terms_mined.to_string()),
-    ]
-    .into_iter()
-    .map(|(name, value)| {
-        view! {
-            <article class="panel stat-card"><h2>{name}</h2><p>{value}</p></article>
-        }
-    })
-    .collect_view();
-    let clients = summary.clients.into_iter().map(|stats| {
-        let link = url(&Filter { client: Some(stats.client.clone()), ..filter.clone() }, None);
-        view! { <tr><th scope="row"><a href=link>{stats.client}</a></th>{count_cells(stats.counts)}</tr> }
-    }).collect_view();
+    let filter = scope.filter;
+    let cards = view! {
+        {stat_section("Recorded activity".into(), Some("clock"), duration(summary.totals.active_ms), None)}
+        {stat_section("Pauses".into(), Some("activity"), view! {
+            <Counter value=summary.totals.pause_count as f64 options=CounterOptions { grouping: Some(','), ..Default::default() } />
+        }, Some("pauses".into()))}
+        {stat_section("Paused time".into(), Some("clock"), duration(summary.totals.paused_ms), None)}
+        {stat_section("Terms mined".into(), Some("book-open"), view! {
+            <Counter value=summary.totals.terms_mined as f64 options=CounterOptions { grouping: Some(','), ..Default::default() } />
+        }, Some("terms_mined".into()))}
+    };
+    let clients = summary
+        .clients
+        .into_iter()
+        .map(|stats| {
+            let link = url(
+                &Filter {
+                    client: Some(stats.client.clone()),
+                    ..filter.clone()
+                },
+                None,
+            );
+            view! {
+                <tr>
+                    <th scope="row"><Link href=link>{stats.client}</Link></th>
+                    {count_cells(stats.counts)}
+                </tr>
+            }
+        })
+        .collect_view();
     let mut resource_label = summary
         .resources
         .first()
         .map(|resource| resource.title.clone());
     let resources_empty = summary.resources.is_empty();
-    let resources = summary.resources.into_iter().map(|resource| {
-        let alternative_title = resource.resource_id.is_none().then(|| resource.title.clone());
-        let link = url(&Filter {
-            client: Some(resource.client.clone()), resource_id: resource.resource_id,
-            resource_title: alternative_title, resource_kind: resource.resource_kind.clone(),
-            ..filter.clone()
-        }, None);
-        view! {
-            <tr>
-                <th scope="row"><a href=link>{resource.title}</a>
-                    {resource.resource_kind.map(|kind| view! { <small class="entry-description">{kind.replace('_', " ")}</small> })}
-                </th>
-                <td>{resource.client}</td>
-                {count_cells(resource.counts)}
-            </tr>
-        }
-    }).collect_view();
+    let resources = summary
+        .resources
+        .into_iter()
+        .map(|resource| {
+            let alternative_title = resource
+                .resource_id
+                .is_none()
+                .then(|| resource.title.clone());
+            let link = url(
+                &Filter {
+                    client: Some(resource.client.clone()),
+                    resource_id: resource.resource_id,
+                    resource_title: alternative_title,
+                    resource_kind: resource.resource_kind.clone(),
+                    ..filter.clone()
+                },
+                None,
+            );
+            view! {
+                <tr>
+                    <th scope="row">
+                        <Link href=link>{resource.title}</Link>
+                        {resource.resource_kind.map(|kind| view! { <small class="entry-description">{kind.replace('_', " ")}</small> })}
+                    </th>
+                    <td><code>{resource.client}</code></td>
+                    {count_cells(resource.counts)}
+                </tr>
+            }
+        })
+        .collect_view();
     let activity_empty = page.events.is_empty();
     let events = page.events.into_iter().map(event_row).collect_view();
-    let previous = (page.offset > 0).then(|| url(filter, Some((page.offset - page.max).max(0))));
-    let next = page.next_offset.map(|offset| url(filter, Some(offset)));
+    let previous = (page.offset > 0).then(|| url(&filter, Some((page.offset - page.max).max(0))));
+    let next = page.next_offset.map(|offset| url(&filter, Some(offset)));
     let selected_resource = filter
         .resource_id
         .as_ref()
@@ -106,89 +135,151 @@ pub async fn dashboard(
             None,
         )
     });
+    let Filter {
+        client,
+        kind,
+        language,
+        from,
+        to,
+        resource_id,
+        resource_title,
+        resource_kind,
+        anime_key,
+        session_id,
+        genre,
+    } = filter;
+    let open_advanced = anime_key.is_some() || session_id.is_some() || genre.is_some();
     let body = view! {
         {heading("Telemetry", "Explore activity recorded by your learning clients.")}
         {super::components::report_tabs("/telemetry")}
-        <section class="panel">
-            <div class="section-heading"><h2>"Filter telemetry"</h2></div>
-            <form class="filter-grid filter-toolbar" method="get" action="/telemetry" data-auto-submit="" data-live-filter="telemetry-results resource-filter">
-                <label>"Client"<input name="client" maxlength="64" value=filter.client.clone().unwrap_or_default() /></label>
-                <label>"Event kind"<input name="kind" maxlength="64" value=filter.kind.clone().unwrap_or_default() /></label>
-                <label>"Language"<input name="language" maxlength="35" value=filter.language.clone().unwrap_or_default() /></label>
-                <label>"From (UTC)"<input type="date" name="from" value=filter.from.clone().unwrap_or_default() /></label>
-                <label>"Before (UTC)"<input type="date" name="to" value=filter.to.clone().unwrap_or_default() /></label>
-                {filter.resource_id.clone().map(|value| view! { <input type="hidden" name="resource_id" value=value /> })}
-                {filter.resource_title.clone().map(|value| view! { <input type="hidden" name="resource_title" value=value /> })}
-                {filter.resource_kind.clone().map(|value| view! { <input type="hidden" name="resource_kind" value=value /> })}
-                <details class="advanced-filters" open=filter.anime_key.is_some() || filter.session_id.is_some() || filter.genre.is_some()>
+        <Section title="Filter telemetry">
+            <form class="filter-grid" method="get" action="/telemetry" data-auto-submit="" data-live-filter="telemetry-results resource-filter">
+                <Field label="Client">
+                    <input class="ak-input" name="client" maxlength="64" value=client.unwrap_or_default() />
+                </Field>
+                <Field label="Event kind">
+                    <input class="ak-input" name="kind" maxlength="64" value=kind.unwrap_or_default() />
+                </Field>
+                <Field label="Language">
+                    <input class="ak-input" name="language" maxlength="35" value=language.unwrap_or_default() />
+                </Field>
+                <Field label="From (UTC)">
+                    <input class="ak-input" type="date" name="from" value=from.unwrap_or_default() />
+                </Field>
+                <Field label="Before (UTC)">
+                    <input class="ak-input" type="date" name="to" value=to.unwrap_or_default() />
+                </Field>
+                {resource_id.map(|value| view! { <input type="hidden" name="resource_id" value=value /> })}
+                {resource_title.map(|value| view! { <input type="hidden" name="resource_title" value=value /> })}
+                {resource_kind.map(|value| view! { <input type="hidden" name="resource_kind" value=value /> })}
+                <details class="advanced-filters" open=open_advanced>
                     <summary>"Advanced filters"</summary>
                     <div class="filter-grid">
-                <label>"Anime key"<input name="anime_key" value=filter.anime_key.clone().unwrap_or_default() /></label>
-                <label>"Session ID"<input name="session_id" value=filter.session_id.clone().unwrap_or_default() /></label>
-                <label>"Genre"<input name="genre" value=filter.genre.clone().unwrap_or_default() /></label>
+                        <Field label="Anime key">
+                            <input class="ak-input" name="anime_key" value=anime_key.unwrap_or_default() />
+                        </Field>
+                        <Field label="Session ID">
+                            <input class="ak-input" name="session_id" value=session_id.unwrap_or_default() />
+                        </Field>
+                        <Field label="Genre">
+                            <input class="ak-input" name="genre" value=genre.unwrap_or_default() />
+                        </Field>
                     </div>
                 </details>
-                <button class="button" type="submit" data-filter-submit="">"Filter"</button>
-                <a class="button" href="/telemetry">"Reset filters"</a>
+                <button class="ak-button" data-variant="secondary" type="submit" data-filter-submit="">"Filter"</button>
+                {link_button("/telemetry", ButtonVariant::Secondary, ButtonSize::Medium, "Reset filters")}
             </form>
             <div id="resource-filter">{clear_resource.map(|link| view! {
                 <div class="telemetry-resource-filter">
-                    <strong>{resource_label}</strong><a href=link>"Clear resource filter"</a>
+                    <Badge tone=Tone::Info>{resource_label}</Badge>
+                    <Link href=link>"Clear resource filter"</Link>
                 </div>
             })}</div>
-        </section>
+        </Section>
         <div class="results-grid" id="telemetry-results">
-        <section class="quick-stats" aria-label="Telemetry totals">{cards}</section>
-        <section class="panel">
-            <div class="section-heading"><h2>"Clients"</h2></div>
-            {if summary.totals.event_count == 0 {
-                view! { <p class="empty">"No telemetry matches these filters."<a href="/docs/telemetry">"Connect a source"</a></p> }.into_any()
-            } else {
-                view! { <div class="table-wrap"><table>
-                    <thead><tr><th>"Client"</th>{count_headers()}</tr></thead><tbody>{clients}</tbody>
-                </table></div> }.into_any()
-            }}
-        </section>
-        <section class="panel">
-            <div class="section-heading"><h2>"Resources"</h2></div>
-            {if resources_empty {
-                view! { <p class="empty">"No matching events include a resource."</p> }.into_any()
-            } else {
-                view! { <div class="table-wrap"><table>
-                    <thead><tr><th>"Resource"</th><th>"Client"</th>{count_headers()}</tr></thead><tbody>{resources}</tbody>
-                </table></div> }.into_any()
-            }}
-        </section>
-        <section class="panel">
-            <div class="section-heading"><h2>"Event log"</h2></div>
-            {if activity_empty {
-                view! { <p class="empty">"No events on this page."</p> }.into_any()
-            } else {
-                view! { <div class="table-wrap"><table>
-                    <thead><tr><th>"Time (UTC)"</th><th>"Event"</th><th>"Client"</th><th>"Resource"</th><th>"Duration"</th></tr></thead>
-                    <tbody>{events}</tbody>
-                </table></div> }.into_any()
-            }}
-            {(previous.is_some() || next.is_some()).then(|| view! {
-                <nav class="pagination" aria-label="Telemetry pages">
-                    {previous.map(|link| view! { <a class="button" href=link>"Previous"</a> })}
-                    {next.map(|link| view! { <a class="button" href=link>"Next"</a> })}
-                </nav>
-            })}
-        </section>
+            <section class="ak-grid quick-stats" aria-label="Telemetry totals">{cards}</section>
+            <Section title="Clients">
+                {if summary.totals.event_count == 0 {
+                    view! {
+                        <EmptyState title="No telemetry matches these filters.">
+                            <Link href="/docs/telemetry">"Connect a source"</Link>
+                        </EmptyState>
+                    }.into_any()
+                } else {
+                    view! {
+                        <Table label="Telemetry clients"
+                            head=|| view! {
+                                <tr><th scope="col">"Client"</th>{count_headers()}</tr>
+                            }>
+                            {clients}
+                        </Table>
+                    }.into_any()
+                }}
+            </Section>
+            <Section title="Resources">
+                {if resources_empty {
+                    view! { <EmptyState title="No matching events include a resource." /> }.into_any()
+                } else {
+                    view! {
+                        <Table label="Telemetry resources"
+                            head=|| view! {
+                                <tr><th scope="col">"Resource"</th><th scope="col">"Client"</th>{count_headers()}</tr>
+                            }>
+                            {resources}
+                        </Table>
+                    }.into_any()
+                }}
+            </Section>
+            <Section title="Event log">
+                <div class="ak-stack">
+                    {if activity_empty {
+                        view! { <EmptyState title="No events on this page." /> }.into_any()
+                    } else {
+                        view! {
+                            <Table label="Telemetry events"
+                                head=|| view! {
+                                    <tr>
+                                        <th scope="col">"Time (UTC)"</th>
+                                        <th scope="col">"Event"</th>
+                                        <th scope="col">"Client"</th>
+                                        <th scope="col">"Resource"</th>
+                                        <th scope="col" data-align="end">"Duration"</th>
+                                    </tr>
+                                }>
+                                {events}
+                            </Table>
+                        }.into_any()
+                    }}
+                    {(previous.is_some() || next.is_some()).then(|| view! {
+                        <nav class="ak-cluster pagination" aria-label="Telemetry pages">
+                            {previous.map(|link| link_button(link, ButtonVariant::Secondary, ButtonSize::Small, "Previous"))}
+                            {next.map(|link| link_button(link, ButtonVariant::Secondary, ButtonSize::Small, "Next"))}
+                        </nav>
+                    })}
+                </div>
+            </Section>
         </div>
     };
     Ok(shell(&user, "telemetry", "Telemetry", body).into_response())
 }
 
 fn count_headers() -> impl IntoView {
-    view! { <th>"Active time"</th><th>"Pauses"</th><th>"Paused time"</th><th>"Terms mined"</th><th>"Events"</th> }
+    view! {
+        <th scope="col" data-align="end">"Active time"</th>
+        <th scope="col" data-align="end">"Pauses"</th>
+        <th scope="col" data-align="end">"Paused time"</th>
+        <th scope="col" data-align="end">"Terms mined"</th>
+        <th scope="col" data-align="end">"Events"</th>
+    }
 }
 
 fn count_cells(counts: Counts) -> impl IntoView {
     view! {
-        <td>{duration(counts.active_ms)}</td><td>{counts.pause_count}</td><td>{duration(counts.paused_ms)}</td>
-        <td>{counts.terms_mined}</td><td>{counts.event_count}</td>
+        <td data-align="end">{duration(counts.active_ms)}</td>
+        <td data-align="end">{counts.pause_count}</td>
+        <td data-align="end">{duration(counts.paused_ms)}</td>
+        <td data-align="end">{counts.terms_mined}</td>
+        <td data-align="end">{counts.event_count}</td>
     }
 }
 
@@ -196,13 +287,14 @@ fn event_row(event: Event) -> impl IntoView {
     let data = event.data;
     view! {
         <tr>
-            <td><time datetime=data.occurred_at.to_rfc3339()>{data.occurred_at.format("%d %b %Y, %H:%M:%S").to_string()}</time></td>
-            <th scope="row"><a href=format!("/telemetry/{}", event.id)>{kind_label(&data.kind)}</a>
+            <td data-nowrap=""><time datetime=data.occurred_at.to_rfc3339()>{data.occurred_at.format("%d %b %Y, %H:%M:%S").to_string()}</time></td>
+            <th scope="row">
+                <Link href=format!("/telemetry/{}", event.id)>{kind_label(&data.kind)}</Link>
                 {data.term.map(|term| view! { <small class="entry-note">{term}</small> })}
             </th>
-            <td>{data.client}</td>
+            <td><code>{data.client}</code></td>
             <td>{data.resource.map(|resource| resource.0.title).unwrap_or_default()}</td>
-            <td>{data.duration_ms.map(duration).unwrap_or_default()}</td>
+            <td data-align="end">{data.duration_ms.map(duration).unwrap_or_default()}</td>
         </tr>
     }
 }
@@ -230,10 +322,9 @@ pub async fn detail(
         None
     };
     let body = view! {
-        <a class="back-link" href="/telemetry">{icon("chevron-left")}"Telemetry"</a>
+        <Link class="back-link" href="/telemetry">{icon("chevron-left")}<span>"Telemetry"</span></Link>
         {heading(&title, &format!("Recorded by {}", data.client))}
-        <section class="panel padded telemetry-detail">
-            <h2>"Event details"</h2>
+        <Section class="telemetry-detail" title="Event details">
             <dl>
                 <dt>"Event ID"</dt><dd><code>{id.to_string()}</code></dd>
                 <dt>"Client"</dt><dd><code>{data.client}</code></dd>
@@ -250,9 +341,9 @@ pub async fn detail(
                 })}
                 {data.external_id.map(|id| view! { <dt>"External ID"</dt><dd><code>{id}</code></dd> })}
             </dl>
-        </section>
+        </Section>
         {metadata.map(|json| view! {
-            <section class="panel padded prose"><h2>"Metadata"</h2><pre><code>{json}</code></pre></section>
+            <Section class="prose" title="Metadata"><pre><code>{json}</code></pre></Section>
         })}
     };
     Ok(shell(&user, "telemetry", "Telemetry", body).into_response())
