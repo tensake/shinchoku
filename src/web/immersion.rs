@@ -67,18 +67,19 @@ pub async fn dashboard(
 
     let body = view! {
         {heading("Anime immersion", "Explore what you watched, what you encountered, and how you watched it.")}
+        {super::components::report_tabs("/telemetry/immersion")}
         <section class="panel padded">
-            <form class="filter-grid" action="/telemetry/immersion">
+            <form class="filter-grid" action="/telemetry/immersion" data-auto-submit="" data-live-filter="immersion-results">
                 <label>"Anime"<select name="anime"><option value="">"All titles"</option>{options}</select></label>
                 <label>"Free-flow chart"<select name="period">
                     <option value="week" selected=scope.period() == "week">"Weekly"</option>
                     <option value="month" selected=scope.period() == "month">"Monthly"</option>
                 </select></label>
-                <button class="button" type="submit">"Apply"</button>
-                <a href="/telemetry/mined">"Search mined words"</a>
+                <button class="button" type="submit" data-filter-submit="">"Apply"</button>
             </form>
         </section>
-        {empty.then(|| view! { <p class="empty">"No completed watches in this view."</p> })}
+        <div class="results-grid" id="immersion-results">
+        {empty.then(|| view! { <p class="panel empty">"No completed watches in this view."</p> })}
         {free_flow(report.trend)}
         {saturation}
         <section class="panel">
@@ -112,6 +113,7 @@ pub async fn dashboard(
                     <td>{row.mined}</td><td>{if hours > 0.0 { format!("{:.1}", row.mined as f64 / hours) } else { "—".into() }}</td></tr> }
             }).collect_view()}</tbody></table></div>
         </section>
+        </div>
     };
     Ok(shell(&user, "telemetry", "Anime immersion", body).into_response())
 }
@@ -149,8 +151,18 @@ fn saturation(episodes: &[Episode]) -> impl IntoView + use<> {
         .iter()
         .filter_map(|(_, value)| *value)
         .fold(1.0, f64::max);
-    let unfamiliar = curve("Unfamiliar subtitle words (%)", &unfamiliar, 100.0);
-    let pauses = curve("Pauses per active hour", &pauses, pause_maximum.ceil());
+    let unfamiliar = curve(
+        "yellow",
+        "Unfamiliar subtitle words (%)",
+        &unfamiliar,
+        100.0,
+    );
+    let pauses = curve(
+        "blue",
+        "Pauses per active hour",
+        &pauses,
+        pause_maximum.ceil(),
+    );
     view! {
         <section class="panel padded">
             <h2>"Vocabulary saturation"</h2>
@@ -161,6 +173,7 @@ fn saturation(episodes: &[Episode]) -> impl IntoView + use<> {
 }
 
 fn curve(
+    color: &'static str,
     label: &'static str,
     points: &[(&str, Option<f64>)],
     maximum: f64,
@@ -182,9 +195,7 @@ fn curve(
         .then(|| points.last().map(|(name, _)| (*name).to_owned()))
         .flatten();
     let empty = path.is_empty();
-    view! {
-        <div><h3>{label}</h3>
-            {if empty { view! { <p class="muted">"No samples yet."</p> }.into_any() } else { view! {
+    let fallback = view! {
                 <svg class="chart" viewBox="0 0 332 120" role="img" aria-label=label>
                     <path class="chart-grid" d="M32 12H324 M32 53H324 M32 94H324" />
                     <text class="chart-label" x="26" y="15" text-anchor="end">{format!("{maximum:.0}")}</text>
@@ -193,7 +204,28 @@ fn curve(
                     <text class="chart-label" x="38" y="113">{first}</text>
                     <text class="chart-label" x="324" y="113" text-anchor="end">{last}</text>
                 </svg>
-            }.into_any() }}
+    };
+    let plot = super::charts::plot(
+        super::charts::Plot {
+            kind: "line",
+            label,
+            unit: if color == "yellow" {
+                "percentage"
+            } else {
+                "count"
+            },
+            labels: points.iter().map(|(date, _)| (*date).to_owned()).collect(),
+            values: points.iter().map(|(_, value)| *value).collect(),
+            ceiling: Some(maximum),
+            checkpoints: vec![],
+            details: vec![],
+            color,
+        },
+        fallback,
+    );
+    view! {
+        <div class="compact-plot"><h3>{label}</h3>
+            {if empty { view! { <p class="muted">"No samples yet."</p> }.into_any() } else { plot.into_any() }}
         </div>
     }
 }
@@ -272,17 +304,50 @@ fn anki_retention(snapshots: Vec<Retention>) -> impl IntoView {
 }
 
 fn free_flow(points: Vec<Bucket>) -> impl IntoView {
-    let bars = points.into_iter().filter(|point| point.viewed > 0.0).map(|point| {
+    let points: Vec<_> = points
+        .into_iter()
+        .filter(|point| point.viewed > 0.0)
+        .collect();
+    if points.is_empty() {
+        return view! {
+            <section class="panel padded">
+                <h2>"Free-flow viewing"</h2>
+                <p class="muted">"No subtitle viewing samples yet."</p>
+            </section>
+        }
+        .into_any();
+    }
+    let bars = points.iter().map(|point| {
         let score = 100.0 * point.uninterrupted.min(point.viewed) / point.viewed;
         view! { <li><time datetime=point.label.clone()>{point.label.clone()}</time>
             <meter min="0" max="100" value=score aria-label="Free-flow subtitle lines">{format!("{score:.0}%")}</meter>
             <span>{format!("{score:.0}% · {:.0} lines", point.viewed)}</span></li> }
     }).collect_view();
+    let plot = super::charts::plot(
+        super::charts::Plot {
+            kind: "line",
+            label: "Free-flow viewing",
+            unit: "percentage",
+            labels: points.iter().map(|point| point.label.clone()).collect(),
+            values: points
+                .iter()
+                .map(|point| Some(100.0 * point.uninterrupted.min(point.viewed) / point.viewed))
+                .collect(),
+            ceiling: Some(100.0),
+            checkpoints: vec![],
+            details: points
+                .iter()
+                .map(|point| format!("{:.0} viewed lines", point.viewed))
+                .collect(),
+            color: "blue",
+        },
+        view! { <ol class="immersion-bars">{bars}</ol> },
+    );
     view! { <section class="panel padded">
         <h2>"Free-flow viewing"</h2>
         <p class="muted">"Share of viewed subtitle lines completed without a pause, rewind or mining action. Periods use UTC."</p>
-        <ol class="immersion-bars">{bars}</ol>
-    </section> }
+        {plot}
+    </section> }.into_any()
 }
 
 fn kanji_grid(kanji: Vec<Tally>) -> impl IntoView {
@@ -293,9 +358,9 @@ fn kanji_grid(kanji: Vec<Tally>) -> impl IntoView {
         .max(1.0);
     view! { <ul class="kanji-grid">
         {kanji.into_iter().filter(|cell| cell.label.chars().count() == 1).map(|cell| {
-            let intensity = (18.0 + 77.0 * cell.amount.ln_1p() / maximum).round();
+            let intensity = (5.0 * cell.amount.ln_1p() / maximum).round() as u8;
             let label = format!("{} · {:.0} occurrences", cell.label, cell.amount);
-            view! { <li tabindex="0" title=label.clone() aria-label=label style=format!("--kanji-lightness: {intensity}%") lang="ja">{cell.label}</li> }
+            view! { <li tabindex="0" title=label.clone() aria-label=label data-intensity=intensity lang="ja">{cell.label}</li> }
         }).collect_view()}
     </ul> }
 }
@@ -350,12 +415,12 @@ pub async fn mining(
     }).collect_view();
     let body = view! {
         {heading("Mined words", "Find terms, example sentences and exact Miiru source links.")}
-        <section class="panel padded"><form class="filter-grid" action="/telemetry/mined">
-            <label>"Word, phrase or exact source link"<input name="q" value=q maxlength="1200" /></label>
-            <button type="submit" class="button">"Search"</button>
-            <a href="/telemetry/immersion">"Anime immersion"</a>
+        {super::components::report_tabs("/telemetry/mined")}
+        <section class="panel padded"><form class="filter-grid" action="/telemetry/mined" data-auto-submit="" data-live-filter="mined-results">
+            <label>"Word, phrase or exact source link"<input type="search" name="q" value=q maxlength="1200" data-live-search="" /></label>
+            <button type="submit" class="button" data-filter-submit="">"Search"</button>
         </form></section>
-        <section class="panel">
+        <section class="panel" id="mined-results">
             <div class="section-heading"><p>"Encounters count exact subtitle tokens from later completed watches of other titles."</p></div>
             {empty.then(|| view! { <p class="empty">"No mined words match this search."</p> })}
             <div class="table-wrap"><table><thead><tr><th>"Term"</th><th>"Source"</th><th>"Later occurrences"</th><th>"Other titles"</th></tr></thead>

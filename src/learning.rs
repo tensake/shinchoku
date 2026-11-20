@@ -333,6 +333,18 @@ pub async fn add_event(
     default_language: &str,
     data: NewEvent,
 ) -> Result<(Event, bool)> {
+    let mut tx = db.begin().await?;
+    let result = add_event_in(&mut tx, user, default_language, data).await?;
+    tx.commit().await?;
+    Ok(result)
+}
+
+pub(crate) async fn add_event_in(
+    conn: &mut PgConnection,
+    user: Uuid,
+    default_language: &str,
+    data: NewEvent,
+) -> Result<(Event, bool)> {
     if !valid_source(&data.source) {
         return Err(Error::bad(
             "Source must be 1 to 64 lowercase letters, digits, dots, underscores or hyphens",
@@ -350,15 +362,14 @@ pub async fn add_event(
     validate_metadata(&data.metadata)?;
     let language = language(data.language.as_deref().unwrap_or(default_language))?;
     let occurred_at = data.occurred_at.map(validate_timestamp).transpose()?;
-    let mut tx = db.begin().await?;
-    crate::private_logs::require_plaintext(&mut tx, user).await?;
-    lock_metric(&mut tx, user, &data.metric).await?;
+    crate::private_logs::require_plaintext(conn, user).await?;
+    lock_metric(conn, user, &data.metric).await?;
     let existing = sqlx::query_as::<_, Metric>(
         "SELECT key, label, unit, kind FROM metrics WHERE user_id = $1 AND key = $2",
     )
     .bind(user)
     .bind(&data.metric)
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut *conn)
     .await?;
     let metric = match existing {
         Some(metric) => {
@@ -380,7 +391,7 @@ pub async fn add_event(
                 derived_label = data.metric.replace('_', " ");
                 &derived_label
             };
-            register_metric(&mut tx, user, &data.metric, label, data.metric_unit).await?
+            register_metric(conn, user, &data.metric, label, data.metric_unit).await?
         }
     };
     validate_amount(
@@ -394,10 +405,10 @@ pub async fn add_event(
          ON CONFLICT (user_id, source, external_id) DO NOTHING RETURNING *"
     ).bind(Uuid::new_v4()).bind(user).bind(&data.metric).bind(data.amount).bind(&data.source)
         .bind(&language).bind(occurred_at).bind(&data.external_id).bind(&data.metadata)
-        .fetch_optional(&mut *tx).await?;
+        .fetch_optional(&mut *conn).await?;
     let Some(event) = inserted else {
         let event = sqlx::query_as::<_, Event>("SELECT * FROM events WHERE user_id = $1 AND source = $2 AND external_id = $3 FOR SHARE")
-            .bind(user).bind(&data.source).bind(&data.external_id).fetch_optional(&mut *tx).await?
+            .bind(user).bind(&data.source).bind(&data.external_id).fetch_optional(&mut *conn).await?
             .ok_or_else(|| Error::conflict("This external ID was modified concurrently. Retry the request."))?;
         if event.metric != data.metric
             || event.amount != data.amount
@@ -409,10 +420,8 @@ pub async fn add_event(
                 "This source and external ID already identify a different event",
             ));
         }
-        tx.commit().await?;
         return Ok((event, false));
     };
-    tx.commit().await?;
     Ok((event, true))
 }
 

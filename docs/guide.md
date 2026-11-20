@@ -1,10 +1,10 @@
 # Using Shinchoku
 
-Sign in with the username and temporary password issued by your administrator. Choose a new password on the first sign-in. The dashboard shows totals for your selected language, new daily activity over the last seven days, and recent events. Choose a metric directly on the chart. Bars include additions and the changes recorded by checkpoints. Opening imports show a change when there is an earlier checkpoint to compare against. For percentage metrics, the bars show the change from the latest earlier day's snapshot.
+Sign in with the username and temporary password issued by your administrator. Choose a new password on the first sign-in. The dashboard shows totals for your selected language, new daily activity over the last seven days, and recent events. Choose a metric directly on the chart. The daily chart includes additions and the changes recorded by checkpoints. Opening imports show a change when there is an earlier checkpoint to compare against. For percentage metrics, the chart shows the change from the latest earlier day's snapshot.
 
 **Learning data** opens with a cumulative progress chart for your dashboard language. It defaults to vocabulary and the last 90 days. Choose another metric or time range above the chart. Checkpoints are marked on the chart, with the latest one shown below it. The event log below can be filtered by metric, source, language, and UTC date.
 
-**Settings / Data** also lets you add a dated entry to any existing metric. Enter the date and time in UTC. Choose **Checkpoint** when you know the total at that date. For example, a checkpoint of 2,000 vocabulary followed by five new words gives a total of 2,005. Choose **Add activity** to log an increase. Percentage entries record a snapshot at the time you enter.
+**Entries** lets you add a dated entry to any existing metric. Enter the date and time in UTC. Choose **Set total** when you know the total at that date. For example, a checkpoint of 2,000 vocabulary followed by five new words gives a total of 2,005. Choose **Add activity** to log an increase. Percentage entries record a snapshot at the time you enter.
 
 The **Browse entries** section lets you search by amount, note, or entry ID, and filter by metric, source, language, and date. Use source `manual` to find entries you entered yourself. Select the trash icon on a row. It changes to a check mark for five seconds. Select the check mark to delete the entry. Totals and charts are recalculated from the remaining entries.
 
@@ -21,6 +21,8 @@ Open **Telemetry** to see recorded active time, pauses, and mined terms. Filter 
 ## Backups
 
 **Settings / Backup** exports and imports a versioned JSON file with display name, theme, language, and progress preset. Public sharing is managed separately on the Public sharing tab.
+
+**Settings / Data** also offers a ZIP export, a password-confirmed data reset, and account deletion for learner accounts. Resetting data keeps the account and preferences. Account deletion ends all sessions.
 
 The account ZIP contains:
 

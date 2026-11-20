@@ -108,12 +108,10 @@ pub async fn dashboard(
     });
     let body = view! {
         {heading("Telemetry", "Explore activity recorded by your learning clients.")}
-        <nav class="pagination" aria-label="Telemetry reports">
-            <a class="button" href="/telemetry/immersion">"Anime immersion"</a>
-            <a class="button" href="/telemetry/mined">"Mined words"</a>
-        </nav>
-        <section class="panel padded">
-            <form class="filter-grid" method="get" action="/telemetry">
+        {super::components::report_tabs("/telemetry")}
+        <section class="panel">
+            <div class="section-heading"><h2>"Filter telemetry"</h2></div>
+            <form class="filter-grid filter-toolbar" method="get" action="/telemetry" data-auto-submit="" data-live-filter="telemetry-results resource-filter">
                 <label>"Client"<input name="client" maxlength="64" value=filter.client.clone().unwrap_or_default() /></label>
                 <label>"Event kind"<input name="kind" maxlength="64" value=filter.kind.clone().unwrap_or_default() /></label>
                 <label>"Language"<input name="language" maxlength="35" value=filter.language.clone().unwrap_or_default() /></label>
@@ -122,18 +120,24 @@ pub async fn dashboard(
                 {filter.resource_id.clone().map(|value| view! { <input type="hidden" name="resource_id" value=value /> })}
                 {filter.resource_title.clone().map(|value| view! { <input type="hidden" name="resource_title" value=value /> })}
                 {filter.resource_kind.clone().map(|value| view! { <input type="hidden" name="resource_kind" value=value /> })}
+                <details class="advanced-filters" open=filter.anime_key.is_some() || filter.session_id.is_some() || filter.genre.is_some()>
+                    <summary>"Advanced filters"</summary>
+                    <div class="filter-grid">
                 <label>"Anime key"<input name="anime_key" value=filter.anime_key.clone().unwrap_or_default() /></label>
                 <label>"Session ID"<input name="session_id" value=filter.session_id.clone().unwrap_or_default() /></label>
                 <label>"Genre"<input name="genre" value=filter.genre.clone().unwrap_or_default() /></label>
-                <button class="button" type="submit">"Filter"</button>
-                <a href="/telemetry">"Reset filters"</a>
+                    </div>
+                </details>
+                <button class="button" type="submit" data-filter-submit="">"Filter"</button>
+                <a class="button" href="/telemetry">"Reset filters"</a>
             </form>
-            {clear_resource.map(|link| view! {
+            <div id="resource-filter">{clear_resource.map(|link| view! {
                 <div class="telemetry-resource-filter">
                     <strong>{resource_label}</strong><a href=link>"Clear resource filter"</a>
                 </div>
-            })}
+            })}</div>
         </section>
+        <div class="results-grid" id="telemetry-results">
         <section class="quick-stats" aria-label="Telemetry totals">{cards}</section>
         <section class="panel">
             <div class="section-heading"><h2>"Clients"</h2></div>
@@ -172,6 +176,7 @@ pub async fn dashboard(
                 </nav>
             })}
         </section>
+        </div>
     };
     Ok(shell(&user, "telemetry", "Telemetry", body).into_response())
 }

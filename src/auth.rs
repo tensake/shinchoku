@@ -461,6 +461,58 @@ pub async fn delete_account(app: &App, id: Uuid) -> Result<()> {
     Ok(())
 }
 
+/// Verify the current account credential and apply the selected deletion atomically.
+pub async fn delete_own_data(
+    app: &App,
+    identity: &Identity,
+    address: IpAddr,
+    password: String,
+    account: bool,
+) -> Result<()> {
+    identity.active()?;
+    if account && identity.user.is_admin {
+        return Err(Error::forbidden(
+            "The administrator account cannot be deleted",
+        ));
+    }
+    let verified = authenticate(app, address, &identity.user.username, password).await?;
+    verified.active()?;
+    if verified.user.id != identity.user.id
+        || verified.user.credential_version != identity.user.credential_version
+    {
+        return Err(Error::unauthorized());
+    }
+    let user = identity.user.id;
+    let mut tx = app.db.begin().await?;
+    let version = sqlx::query_scalar::<_, i64>(
+        "SELECT credential_version FROM accounts WHERE id = $1 FOR UPDATE",
+    )
+    .bind(user)
+    .fetch_optional(&mut *tx)
+    .await?;
+    if version != Some(identity.user.credential_version) {
+        return Err(Error::unauthorized());
+    }
+    if account {
+        sqlx::query("DELETE FROM accounts WHERE id = $1 AND NOT is_admin")
+            .bind(user)
+            .execute(&mut *tx)
+            .await?;
+    } else {
+        for query in [
+            "DELETE FROM events WHERE user_id = $1",
+            "DELETE FROM telemetry_events WHERE user_id = $1",
+            "DELETE FROM private_logs WHERE user_id = $1",
+            "DELETE FROM metrics WHERE user_id = $1 AND kind = 'custom'",
+            "DELETE FROM removed_custom_metrics WHERE user_id = $1",
+        ] {
+            sqlx::query(query).bind(user).execute(&mut *tx).await?;
+        }
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 fn cookie_name(app: &App) -> &'static str {
     if app.secure_cookie {
         "__Host-shinchoku"

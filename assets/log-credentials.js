@@ -111,6 +111,34 @@
         });
     }
 
+    for (const launch of document.querySelectorAll("[data-open-dialog]")) {
+        const dialog = field(launch.dataset.openDialog);
+        if (!dialog || !dialog.showModal) continue;
+        const form = dialog.querySelector("[data-password-confirmation]");
+        const status = dialog.querySelector("[role=alert]");
+        launch.hidden = false;
+        launch.onclick = () => dialog.showModal();
+        const cancel = dialog.querySelector("[data-close-dialog]");
+        cancel.onclick = () => dialog.close();
+        dialog.addEventListener("close", () => {
+            form.reset();
+            status.textContent = "";
+        });
+        handle(form, status, async () => {
+            const password = form.elements.password.value;
+            const salt = form.dataset.clientSalt;
+            const credential = salt ? (await derive(password, salt)).credential : password;
+            const result = await request(form.action, {
+                method: "POST", headers: { Accept: "application/json" },
+                body: new URLSearchParams({ password: credential }),
+            });
+            if (result.redirect === "/login") {
+                try { await deviceKey(); } catch { /* Session was already revoked. */ }
+            }
+            location.replace(result.redirect);
+        });
+    }
+
     const preference = field("log-encryption");
     if (!preference) return;
     const mode = field("encryption-mode");

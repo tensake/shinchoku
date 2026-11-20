@@ -81,42 +81,63 @@ pub fn form(
     entry: ManualEntry,
     message: Option<&str>,
 ) -> impl IntoView + use<> {
-    let options = metrics.iter().map(|metric| {
-        let unit = match metric.unit.as_str() {
-            "hours" => "hours",
-            "percentage" => "%",
-            _ => "count",
-        };
-        view! {
-            <option value=metric.key.clone() selected=metric.key == entry.metric>{format!("{} ({unit})", metric.label)}</option>
-        }
-    }).collect_view();
+    let options = metric_picker(metrics, &entry.metric);
     let is_checkpoint = entry.mode == EntryMode::Checkpoint;
     view! {
-        <section class="manual-entry" aria-labelledby="manual-entry-heading">
+        <section id="add-entry" class="manual-entry panel padded" aria-labelledby="manual-entry-heading">
             <header class="manual-entry-heading">
                 <h3 id="manual-entry-heading">"Add a learning entry"</h3>
                 <a href="#entries">"Browse entries"</a>
             </header>
             <p class="muted">"Record a count, duration, or percentage snapshot for any of your metrics."</p>
             {message.map(|message| view! { <p class="notice error" role="alert">{message.to_owned()}</p> })}
-            <form class="stack form" method="post" action="/settings/data/entries">
+            <form class="stack entry-form" method="post" action="/entries">
                 <input type="hidden" name="request_id" value=entry.request_id.to_string() />
-                <label>"Metric"<select name="metric" required>{options}</select></label>
+                {options}
+                <div class="entry-fields">
                 <label>"Amount"<input name="amount" type="number" step="any" min="0" required value=entry.amount /></label>
                 <label>"Date and time (UTC)"<input name="occurred_at" type="datetime-local" min="1970-01-01T00:00"
                     max="9999-12-31T23:59" required value=entry.occurred_at /></label>
-                <label>"Language tag"<input name="language" maxlength="35" value=entry.language required /></label>
-                <label>"Note (optional)"<textarea name="note" maxlength="500" rows="2">{entry.note}</textarea></label>
-                <label>"Entry type"
-                    <select name="mode">
-                        <option value="checkpoint" selected=is_checkpoint>"Checkpoint"</option>
-                        <option value="addition" selected=!is_checkpoint>"Add activity"</option>
-                    </select>
-                    <small>"A checkpoint sets the total at that date. Add activity increases the total by this amount. Percentage metrics always record snapshots."</small>
-                </label>
+                </div>
+                <fieldset class="entry-picker"><legend>"Entry type"</legend>
+                    <div class="entry-kinds">
+                        <label><input type="radio" name="mode" value="checkpoint" checked=is_checkpoint />"Set total"</label>
+                        <label><input type="radio" name="mode" value="addition" checked=!is_checkpoint />"Add activity"</label>
+                    </div>
+                    <small>"Set total records a checkpoint. Add activity increases the total. Percentage metrics always record snapshots."</small>
+                </fieldset>
+                <details class="entry-details">
+                    <summary>"Language and note"</summary>
+                    <label>"Language tag"<input name="language" maxlength="35" value=entry.language required /></label>
+                    <label>"Note (optional)"<textarea name="note" maxlength="500" rows="2">{entry.note}</textarea></label>
+                </details>
                 <button class="button primary" type="submit">{icon("plus")}"Add entry"</button>
             </form>
         </section>
     }
+}
+
+pub fn metric_picker(metrics: &[Metric], selected: &str) -> impl IntoView + use<> {
+    let options = metrics.iter().map(|metric| {
+        let symbol = match metric.key.as_str() {
+            "vocabulary" | "read_time" => "book-open",
+            "kanji" => "layers",
+            "grammar" => "chart-line",
+            "write_time" => "square-pen",
+            _ if metric.unit == "hours" => "clock",
+            _ => "activity",
+        };
+        let unit = match metric.unit.as_str() {
+            "hours" => "Hours",
+            "percentage" => "Percent",
+            _ => "Count",
+        };
+        view! {
+            <label>
+                <input type="radio" name="metric" required checked=metric.key == selected value=metric.key.clone() />
+                {icon(symbol)}<span>{metric.label.clone()}<small>{unit}</small></span>
+            </label>
+        }
+    }).collect_view();
+    view! { <fieldset class="entry-picker"><legend>"Metric"</legend><div class="metric-options">{options}</div></fieldset> }
 }

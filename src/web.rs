@@ -36,6 +36,11 @@ pub fn routes() -> Router<App> {
         .route("/", get(data::dashboard))
         .route("/data", get(data::overview))
         .route(
+            "/entries",
+            get(settings::entry_page).post(settings::add_entry),
+        )
+        .route("/entries/{id}/delete", post(settings::delete_entry))
+        .route(
             "/private-logs",
             get(|| async { Redirect::to("/settings/data#log-encryption") }),
         )
@@ -90,6 +95,8 @@ pub fn routes() -> Router<App> {
         )
         .route("/settings/{tab}", get(settings::page))
         .route("/settings/data", get(settings::data))
+        .route("/settings/data/delete", post(settings::delete_data))
+        .route("/settings/data/delete-account", post(settings::delete_self))
         .route("/settings/data/entries", post(settings::add_entry))
         .route(
             "/settings/data/entries/{id}/delete",
@@ -148,11 +155,38 @@ pub fn routes() -> Router<App> {
             }),
         )
         .route(
+            "/assets/charts.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../assets/charts.js"),
+                )
+            }),
+        )
+        .route(
+            "/assets/vendor/chart.umd.min.js",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+                    include_str!("../assets/vendor/chart.umd.min.js"),
+                )
+            }),
+        )
+        .route(
             "/assets/style.css",
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
                     include_str!("../assets/style.css"),
+                )
+            }),
+        )
+        .route(
+            "/assets/favicon.svg",
+            get(|| async {
+                (
+                    [(header::CONTENT_TYPE, "image/svg+xml")],
+                    include_str!("../assets/favicon.svg"),
                 )
             }),
         )
@@ -188,7 +222,7 @@ impl IntoResponse for UiError {
                 <a class="button" href="/">"Return to dashboard"</a>
             </section></main>
         };
-        let mut response = (error.status, frame(title, "system", content)).into_response();
+        let mut response = (error.status, frame(title, "dark", content)).into_response();
         error.apply_retry_header(&mut response);
         response
     }
@@ -219,7 +253,7 @@ fn login_page(message: Option<String>, changed: bool) -> Html<String> {
         <main class="login-shell">
             <section class="panel login-panel">
                 <div class="login-brand">{wordmark()}<span>"Shinchoku"</span></div>
-                <h1>"Sign in"</h1>
+                <header><h1>"Sign in"</h1><p>"Track your language learning progress."</p></header>
                 {changed.then(|| view! { <p class="notice" role="status">"Password updated. Sign in with your new password."</p> })}
                 {message.map(|message| view! { <p class="notice error" role="alert">{message}</p> })}
                 <form id="login-form" class="stack form" action="/login" method="post">
@@ -233,7 +267,7 @@ fn login_page(message: Option<String>, changed: bool) -> Html<String> {
             </section>
         </main>
     };
-    frame("Sign in", "system", body)
+    frame("Sign in", "dark", body)
 }
 
 #[derive(Deserialize)]
@@ -357,7 +391,7 @@ async fn docs(Web(identity): Web, Path(page): Path<String>) -> UiResult<Html<Str
     }).collect_view();
     let contents = view! {
         <div class="docs-layout">
-            <nav class="settings-tabs docs-nav" aria-label="Documentation pages">{navigation}</nav>
+            <nav class="settings-tabs docs-nav" data-nav-indicator="docs" aria-label="Documentation pages">{navigation}</nav>
             <article class="panel prose" inner_html=contents></article>
         </div>
     };
@@ -366,7 +400,7 @@ async fn docs(Web(identity): Web, Path(page): Path<String>) -> UiResult<Html<Str
             Some(identity) => components::shell(&identity.user, "docs", "Documentation", contents),
             None => frame(
                 title,
-                "system",
+                "dark",
                 view! {
                     <main class="standalone"><p class="docs-brand"><a href="/" aria-label="Shinchoku">{wordmark()}</a></p>{contents}</main>
                 },
