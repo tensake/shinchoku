@@ -189,6 +189,18 @@ async fn export_rows(app: &App, user: Uuid, sender: &mpsc::Sender<ZipItem>) -> R
     write_json(sender, "metrics.json", &metrics).await?;
     write_json(sender, "removed-metrics.json", &removed).await?;
     write_json(sender, "sessions.json", &sessions).await?;
+    write_json(
+        sender,
+        "kanji-maturity.json",
+        &crate::kanji::snapshots(&mut tx, user).await?,
+    )
+    .await?;
+    write_json(
+        sender,
+        "metric-schedules.json",
+        &crate::schedules::list(&mut tx, user).await?,
+    )
+    .await?;
     export_event_log(&mut tx, user, sender, "events.ndjson",
         "SELECT * FROM events WHERE user_id = $1 AND ($2::timestamptz IS NULL OR (occurred_at, id) < ($2, $3))
          ORDER BY occurred_at DESC, id DESC LIMIT 200",

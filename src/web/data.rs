@@ -301,7 +301,8 @@ pub async fn overview(
         },
     );
     let metrics = learning::metrics(&app.db, user.id);
-    let (totals, logs, metrics) = tokio::try_join!(totals, logs, metrics)?;
+    let maturity = crate::kanji::maturity(&app.db, user.id);
+    let (totals, logs, metrics, maturity) = tokio::try_join!(totals, logs, metrics, maturity)?;
     let key = chart_metric(&metrics, query.chart_metric.as_deref());
     let days = query
         .days
@@ -383,6 +384,8 @@ pub async fn overview(
             </AnimatedResults>
         </Section>
         {encrypted}
+        {super::kanji::grid(maturity, user.private_logs_enabled)}
+        <script type="module" src="/assets/learning-tools.js"></script>
     };
     Ok(shell(&user, "data", "Learning data", body).into_response())
 }

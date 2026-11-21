@@ -104,7 +104,7 @@ fn validate_metric_label(label: &str) -> Result<()> {
 }
 
 // Metric registration, ingestion and removal must agree on the state of each key.
-async fn lock_metric(conn: &mut PgConnection, user: Uuid, key: &str) -> Result<()> {
+pub(crate) async fn lock_metric(conn: &mut PgConnection, user: Uuid, key: &str) -> Result<()> {
     if !valid_key(key) {
         return Err(Error::bad("Use a snake_case key of up to 64 characters"));
     }
@@ -237,7 +237,7 @@ pub fn language(value: &str) -> Result<String> {
     Ok(value.to_ascii_lowercase())
 }
 
-fn validate_amount(amount: Decimal, unit: &str, checkpoint: bool) -> Result<()> {
+pub(crate) fn validate_amount(amount: Decimal, unit: &str, checkpoint: bool) -> Result<()> {
     if unit == "percentage" {
         if !(Decimal::ZERO..=Decimal::ONE_HUNDRED).contains(&amount) {
             return Err(Error::bad("Percentage amounts must be between 0 and 100"));

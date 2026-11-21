@@ -96,6 +96,10 @@ GET /api/v1/progress/japanese?preset=tenset&vocabulary=7500&kanji=1068&grammar=4
 
 Each contribution equals its weight multiplied by the current amount divided by its target, with current capped at the target. The server rounds the weighted sum to two decimal places. Stages advance every three percentage points, with stage 34 starting at 99%. Viiset immersion sums watching, reading and listening hours. Output sums speaking and writing hours. Use one activity metric per timed session to avoid double-counting.
 
+### Anki kanji maturity
+
+`POST /api/v1/anki/kanji-maturity` replaces the account's current snapshot for the supplied collection and Japanese language. Send `collection_id` (a UUID), `language` (such as `ja`), `revision` (the learning data revision returned by `GET /api/v1/me`), and `intervals` (an object mapping each single kanji to its best interval in days). Use 0 for a card in learning or relearning. An empty object clears that collection's snapshot. The server returns 204 on success and 409 if private logs are enabled or the account's learning data revision changed.
+
 ### Client integration
 
 The [Telemetry API](/docs/telemetry) records client activity, pauses, and mined terms alongside learning metrics.

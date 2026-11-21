@@ -4,7 +4,13 @@ Sign in with the username and temporary password issued by your administrator. C
 
 **Learning data** opens with a cumulative progress chart for your dashboard language. It defaults to vocabulary and the last 90 days. Choose another metric or time range above the chart. Checkpoints are marked on the chart, with the latest one shown below it. The event log below can be filtered by metric, source, language, and UTC date.
 
+The **Kanji grid** at the bottom of Learning data shows all 2,136 Jōyō kanji in the official order. Sync Japanese vocabulary or kanji decks with the Shinchoku Anki add-on to color the grid. Each character uses its longest current review interval from either deck type. The counters show the share of Jōyō kanji studied and the share with an interval of at least 21 days. Sort by maturity, include studied kanji outside the Jōyō list, or save a PNG of the displayed grid and its statistics.
+
 **Entries** lets you add a dated entry to any existing metric. Enter the date and time in UTC. Choose **Set total** when you know the total at that date. For example, a checkpoint of 2,000 vocabulary followed by five new words gives a total of 2,005. Choose **Add activity** to log an increase. Percentage entries record a snapshot at the time you enter.
+
+Open **Metric schedules** under Entries to repeat an activity or percentage snapshot. Choose a daily repeat, multiple weekdays, a date every month, or a weekday such as the first Friday or last Sunday. Set the start date, local time, and time zone. Months without the selected date or weekday occurrence are skipped. The server catches up on due entries after downtime, and pausing skips occurrences until you resume. Deleting a schedule keeps its past entries.
+
+Enabling private logs pauses metric schedules and stops new kanji maturity uploads. Existing kanji maturity remains visible to your account. After disabling private logs, resume schedules you want to run and sync Anki to refresh the grid.
 
 The **Browse entries** section lets you search by amount, note, or entry ID, and filter by metric, source, language, and date. Use source `manual` to find entries you entered yourself. Select the trash icon on a row. It changes to a check mark for five seconds. Select the check mark to delete the entry. Totals and charts are recalculated from the remaining entries.
 

@@ -42,6 +42,7 @@ pub(crate) fn routes() -> Router<App> {
             "/anki/reconcile",
             post(reconcile_anki).layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
         )
+        .route("/anki/kanji-maturity", post(update_kanji_maturity))
         .route("/get_log", get(get_log))
         .route("/update_log", axum::routing::patch(update))
         .route("/delete_log", delete(delete_log).post(delete_log))
@@ -230,6 +231,16 @@ async fn reconcile_anki(
     }
     tx.commit().await?;
     Ok(Json(json!({ "ids": ids })))
+}
+
+async fn update_kanji_maturity(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    data: Input<crate::kanji::Snapshot>,
+) -> Result<StatusCode> {
+    identity.active()?;
+    crate::kanji::replace(&app.db, identity.user.id, input(data)?).await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn add(

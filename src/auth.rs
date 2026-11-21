@@ -502,6 +502,8 @@ pub async fn delete_own_data(
     } else {
         for query in [
             "DELETE FROM events WHERE user_id = $1",
+            "DELETE FROM anki_kanji_maturity WHERE user_id = $1",
+            "DELETE FROM metric_schedules WHERE user_id = $1",
             "DELETE FROM telemetry_events WHERE user_id = $1",
             "DELETE FROM private_logs WHERE user_id = $1",
             "DELETE FROM metrics WHERE user_id = $1 AND kind = 'custom'",
