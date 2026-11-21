@@ -1,4 +1,7 @@
-use aikyatchi::{Button, ButtonType, ButtonVariant, Checkbox, EmptyState, Field, Section, Table};
+use aikyatchi::{
+    Button, ButtonType, ButtonVariant, Checkbox, EmptyState, Field, PickerItem, Section,
+    SegmentedPicker, Table,
+};
 use axum::{
     Form,
     extract::{Query, State},
@@ -39,10 +42,10 @@ pub async fn page(
         let selected = board.metric == metric.key;
         view! { <option value=metric.key selected=selected>{format!("{} ({})", metric.label, metric.unit)}</option> }
     }).collect_view();
-    let periods = [
-        (Period::Day, "Daily"),
-        (Period::Month, "Monthly"),
-        (Period::Year, "Yearly"),
+    let periods = vec![
+        PickerItem::new(Period::Day.name(), "Daily"),
+        PickerItem::new(Period::Month.name(), "Monthly"),
+        PickerItem::new(Period::Year.name(), "Yearly"),
     ];
     let empty = board.rows.is_empty();
     let rows = board
@@ -67,9 +70,7 @@ pub async fn page(
                 <div class="leaderboard-controls">
             <form class="filter-grid" action="/leaderboard" data-auto-submit="" data-live-filter="ranking-period rankings">
 
-                <Field label="Period"><select class="ak-input" name="period">
-                    {periods.into_iter().map(|(p, label)| view! { <option value=p.name() selected=p.name()==period>{label}</option> }).collect_view()}
-                </select></Field>
+                <SegmentedPicker name="period" label="Period" show_label=true selected=period items=periods />
                 <Field label="Metric"><select class="ak-input" name="metric">{metric_options}</select></Field>
                 <button class="ak-button" data-variant="outline" type="submit" data-filter-submit="">"Show rankings"</button>
             </form>

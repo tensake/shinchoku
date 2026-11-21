@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::{
     UiResult, charts,
-    components::{amount, event_table, heading, icon, shell, totals_table},
+    components::{AnimatedResults, amount, event_table, heading, icon, shell, totals_table},
     guard,
 };
 use crate::{
@@ -369,18 +369,18 @@ pub async fn overview(
                 <Field label="Before (UTC)"><input class="ak-input" form="learning-filters" type="date" name="to" value=query.to.unwrap_or_default() /></Field>
                 <button class="ak-button" data-variant="outline" type="submit" data-filter-submit="" form="learning-filters">"Filter"</button>
             </div>
-            <div id="event-results">
+            <AnimatedResults id="event-results">
                 <div class="section-heading"><h3>"Metric totals"</h3></div>
                 {totals_table(totals)}
                 <div class="section-heading"><h3>"Entries"</h3></div>
                 {listing}
-            {(previous.is_some() || next.is_some()).then(|| view! {
-                <nav class="pagination" aria-label="Event log pages">
-                    {previous.map(|url| view! { <a class="ak-button" data-variant="outline" href=url>{icon("chevron-left")}"Previous"</a> })}
-                    {next.map(|url| view! { <a class="ak-button" data-variant="outline" href=url>"Next"{icon("chevron-right")}</a> })}
-                </nav>
-            })}
-            </div>
+                {(previous.is_some() || next.is_some()).then(|| view! {
+                    <nav class="pagination" aria-label="Event log pages">
+                        {previous.map(|url| view! { <a class="ak-button" data-variant="outline" href=url>{icon("chevron-left")}"Previous"</a> })}
+                        {next.map(|url| view! { <a class="ak-button" data-variant="outline" href=url>"Next"{icon("chevron-right")}</a> })}
+                    </nav>
+                })}
+            </AnimatedResults>
         </Section>
         {encrypted}
     };

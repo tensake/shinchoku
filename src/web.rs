@@ -411,7 +411,7 @@ async fn docs(Web(identity): Web, Path(page): Path<String>) -> UiResult<Page> {
         .collect();
     let contents = view! {
         <div class="docs-layout">
-            <NavList items=navigation current=page label="Documentation pages" class="page-picker" persistent_highlight=false />
+            <NavList items=navigation current=page label="Documentation pages" class="docs-picker" />
             <section class="ak-section documentation"><Markdown source=*source /></section>
         </div>
     };

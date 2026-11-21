@@ -1,5 +1,6 @@
 use aikyatchi::{
-    Button, ButtonType, ButtonVariant, EmptyState, Link, NavItem, NavList, Table, ThemeId,
+    Button, ButtonType, ButtonVariant, EmptyState, Link, LogOptions, NavItem, NavList, Table,
+    ThemeId, UnderlineNav,
 };
 
 use leptos::prelude::*;
@@ -77,9 +78,9 @@ pub fn shell(user: &Profile, page: &str, title: &str, content: impl IntoView) ->
         <a class="skip-link" href="#content">"Skip to content"</a>
         <aside class="sidebar" id="sidebar" aria-label="Sidebar">
             <a class="brand" href="/" aria-label="Shinchoku" title="Shinchoku">{wordmark()}<span>"Shinchoku"</span></a>
-            <NavList items=navigation current=page.to_owned() label="Main navigation" persistent_highlight=false />
+            <NavList items=navigation current=page.to_owned() label="Main navigation" />
             <div class="sidebar-footer">
-                <NavList items=vec![help] current=page.to_owned() label="Help" persistent_highlight=false />
+                <NavList items=vec![help] current=page.to_owned() label="Help" />
                 <form method="post" action="/logout">
                     <Button kind=ButtonType::Submit variant=ButtonVariant::Ghost class="sign-out"
                         icon=|| view! { {icon("log-out")} }><span>"Sign out"</span></Button>
@@ -177,6 +178,16 @@ pub fn event_table(events: Vec<Event>, totals: &[Total]) -> impl IntoView + use<
     }.into_any()
 }
 
+#[component]
+pub fn AnimatedResults(#[prop(into)] id: String, children: Children) -> impl IntoView {
+    // The library can animate any mounted log container using these hooks.
+    view! {
+        <div id=id class="ak-log" data-ak-log=LogOptions::default().animation_ms.to_string()>
+            <div data-ak-log-content="">{children()}</div>
+        </div>
+    }
+}
+
 pub fn report_tabs(active: &str) -> impl IntoView + use<> {
     let links = vec![
         NavItem::new("/telemetry", "Activity", "/telemetry")
@@ -190,5 +201,5 @@ pub fn report_tabs(active: &str) -> impl IntoView + use<> {
         NavItem::new("/telemetry/mined", "Mined words", "/telemetry/mined")
             .with_icon(|| icon("book-open").into_any()),
     ];
-    view! { <NavList items=links current=active.to_owned() label="Telemetry reports" class="page-picker" persistent_highlight=false /> }
+    view! { <UnderlineNav items=links current=active.to_owned() label="Telemetry reports" /> }
 }

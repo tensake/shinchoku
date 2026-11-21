@@ -1,6 +1,6 @@
 use aikyatchi::{
-    Button, ButtonType, ButtonVariant, Checkbox, Field, NavItem, NavList, Section, ThemeId,
-    ThemeSelector, Tone,
+    Button, ButtonType, ButtonVariant, Checkbox, Field, NavItem, NavList, PickerItem, Section,
+    SegmentedPicker, ThemeId, ThemeSelector, Tone,
 };
 use std::net::SocketAddr;
 
@@ -135,7 +135,7 @@ fn settings_page(
     let body = view! {
         {heading("Settings", "Manage your profile, preferences and data.")}
         <div class="settings-layout">
-            <NavList items=tabs current=tab.to_owned() label="Settings pages" class="page-picker" persistent_highlight=false />
+            <NavList items=tabs current=tab.to_owned() label="Settings pages" class="page-picker" />
             <Section class="settings-panel">
                 <h2>{title}</h2>
                 {saved.map(|message| view! { <aikyatchi::Notice tone=Tone::Success announce=true>{message}</aikyatchi::Notice> })}
@@ -489,9 +489,10 @@ pub async fn update_metric(
 fn profile_form(user: &Profile) -> impl IntoView {
     let display_name = user.display_name.clone();
     let language = user.language.clone();
-    let presets = progress::PRESETS.iter().map(|preset| view! {
-        <option selected=user.progress_preset == preset.key value=preset.key>{preset.key}</option>
-    }).collect_view();
+    let presets = progress::PRESETS
+        .iter()
+        .map(|preset| PickerItem::new(preset.key, preset.key))
+        .collect();
     view! {
         <dl class="account-info">
             <div><dt>"Username"</dt><dd><code>{user.username.clone()}</code></dd></div>
@@ -502,7 +503,8 @@ fn profile_form(user: &Profile) -> impl IntoView {
             <Field label="Dashboard language"><input class="ak-input" name="language" value=language maxlength="35" required />
                 <small>"Use a language tag such as ja or en. Sources can send their own language tag."</small>
             </Field>
-            <Field label="Japanese progress preset"><select class="ak-input" name="progress_preset">{presets}</select></Field>
+            <SegmentedPicker name="progress_preset" label="Japanese progress preset" show_label=true
+                selected=user.progress_preset.clone() items=presets />
             <Button kind=ButtonType::Submit variant=ButtonVariant::Primary>"Save profile"</Button>
         </form>
     }

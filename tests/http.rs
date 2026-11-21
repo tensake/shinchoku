@@ -1912,6 +1912,10 @@ async fn anime_immersion_search_and_reports(db: PgPool) {
     .await;
     let data = String::from_utf8(data).unwrap();
     assert!(data.contains("JLPT study milestones") && data.contains("More history needed"));
+    assert!(data.contains(
+        r#"<output id="forecast-result" for="forecast-target" class="forecast-result">"#
+    ));
+    assert!(data.contains(r#"id="event-results" data-ak-log="220" class="ak-log""#));
 }
 
 #[sqlx::test(migrations = false)]

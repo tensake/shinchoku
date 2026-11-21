@@ -45,7 +45,7 @@ impl ManualEntry {
             language: user.language.clone(),
             occurred_at: Utc::now().format("%Y-%m-%dT%H:%M").to_string(),
             note: String::new(),
-            mode: EntryMode::Checkpoint,
+            mode: EntryMode::Addition,
         }
     }
 

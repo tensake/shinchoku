@@ -204,6 +204,18 @@
     return true;
   }
 
+  function patchAnimatedResults(current, next) {
+    if (!current.hasAttribute("data-ak-log") || !next.hasAttribute("data-ak-log")) return false;
+    const content = current.querySelector("[data-ak-log-content]");
+    const incoming = next.querySelector("[data-ak-log-content]");
+    if (!content || !incoming) return false;
+    if (!content.isEqualNode(incoming)) {
+      restoreComponentStyles(incoming);
+      content.replaceChildren(...incoming.childNodes);
+    }
+    return true;
+  }
+
   function patchCounter(current, next) {
     if (current.dataset.value === next.dataset.value &&
         current.dataset.number === next.dataset.number) return;
@@ -376,7 +388,7 @@
       for (const [index, target] of targets.entries()) {
         const replacement = replacements[index];
         revealDeletes(replacement);
-        if (!patchChart(target, replacement)) {
+        if (!patchChart(target, replacement) && !patchAnimatedResults(target, replacement)) {
           restoreComponentStyles(replacement);
           target.replaceWith(replacement);
         }

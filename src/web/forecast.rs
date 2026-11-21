@@ -168,11 +168,20 @@ pub async fn panel(
             <p class="muted">"Estimates use up to 90 days of net growth, including days without activity. They appear after at least two weeks of data with a positive pace."</p>
             {milestones}
             <h3>{format!("{label} goal")}</h3>
-            <form class="filter-grid" action="/data#forecasts">
+            <form class="ak-stack" action="/data#forecasts">
                 <input type="hidden" name="chart_metric" value=metric />
-                <Field label=format!("Target ({})", selected.unit)><input class="ak-input" type="number" name="target" min="0.000001" step="any" required value=target.map(|value| value.to_string()).unwrap_or_default() /></Field>
-                <Button kind=ButtonType::Submit variant=ButtonVariant::Outline>"Estimate date"</Button>
-                {result.map(|result| view! { <output>{result}</output> })}
+                <div class="forecast-controls">
+                    <Field label=format!("Target ({})", selected.unit)><input class="ak-input" id="forecast-target"
+                        type="number" name="target" min="0.000001" step="any" required
+                        value=target.map(|value| value.to_string()).unwrap_or_default() /></Field>
+                    <Button kind=ButtonType::Submit variant=ButtonVariant::Outline>"Estimate date"</Button>
+                </div>
+                {result.map(|result| view! {
+                    <output id="forecast-result" class="forecast-result" for="forecast-target">
+                        <span>"Goal forecast"</span>
+                        <strong>{result}</strong>
+                    </output>
+                })}
             </form>
         </section>
     })

@@ -8,7 +8,7 @@ use crate::{
     learning::{self, Filter, Metric, Page, Pagination},
 };
 
-use super::components::{amount, icon};
+use super::components::{AnimatedResults, amount, icon};
 
 const PAGE_SIZE: i64 = 10;
 
@@ -143,7 +143,7 @@ pub fn browser(
                 <button class="ak-button" data-variant="outline" type="submit" data-filter-submit="">"Filter"</button>
                 <a href="/entries#entries">"Clear filters"</a>
             </form>
-            <div id="entry-results">
+            <AnimatedResults id="entry-results">
             {if no_entries {
                 view! { <EmptyState title="No entries match these filters." /> }.into_any()
             } else {
@@ -161,7 +161,7 @@ pub fn browser(
                     {next.map(|url| view! { <a class="ak-button" data-variant="outline" href=url>"Next"</a> })}
                 </nav>
             })}
-            </div>
+            </AnimatedResults>
         </section>
     }
 }
