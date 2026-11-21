@@ -44,6 +44,7 @@ const TABS: &[(&str, &str)] = &[
 #[derive(Deserialize)]
 pub struct Notice {
     saved: Option<bool>,
+    schedule_saved: Option<bool>,
     entry_added: Option<bool>,
     entry_deleted: Option<bool>,
     data_deleted: Option<bool>,
@@ -188,6 +189,8 @@ pub async fn entry_page(
     let user = identity.user;
     let saved = if notice.entry_added.unwrap_or(false) {
         Some("Learning entry added.")
+    } else if notice.schedule_saved.unwrap_or(false) {
+        Some("Metric schedules updated.")
     } else {
         notice.saved.unwrap_or(false).then_some("Settings saved.")
     };
@@ -229,12 +232,18 @@ async fn render_entries(
         .then(|| private_logs::encrypted_entries(encrypted.then_some(metrics.as_slice()), user));
     let events = events.await?;
     let browser = entries::browser(&metrics, filters, events, deleted);
+    let schedules = {
+        let mut conn = app.db.acquire().await.map_err(Error::from)?;
+        crate::schedules::list(&mut conn, user.id).await?
+    };
+    let schedules = super::schedules::panel(user, &metrics, schedules);
     let content = view! {
         {heading("Entries", "")}
         {saved.map(|message| view! { <aikyatchi::Notice tone=Tone::Success announce=true>{message}</aikyatchi::Notice> })}
         {encrypted.then_some(error_message).flatten().map(|message| view! { <p role="alert">{message}</p> })}
         {form}
         {manual_encrypted}
+        {schedules}
         {browser}
     };
     Ok((status, shell(user, "entries", "Entries", content)).into_response())
@@ -323,7 +332,7 @@ fn deletion_control(user: &Profile, account: bool) -> impl IntoView + use<> {
         (
             "confirm-data-deletion",
             "Delete all data",
-            "Permanently delete your learning entries, telemetry, encrypted logs, and custom metrics. Your account and preferences are kept.",
+            "Permanently delete your learning entries, kanji maturity, metric schedules, telemetry, encrypted logs, and custom metrics. Your account and preferences are kept.",
             "/settings/data/delete",
         )
     };

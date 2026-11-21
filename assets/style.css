@@ -348,3 +348,69 @@ html:not([data-enhanced]) .sidebar-toggle { display: none; }
   .ak-ui .stat-card { --ak-section-padding: .75rem; }
   .topbar-title { white-space: normal; }
 }
+
+.kanji-panel { --kanji-export-surface: var(--ak-surface); }
+.kanji-panel .section-heading, .kanji-controls, .kanji-legend {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .65rem 1rem;
+}
+.kanji-controls { margin-block: .9rem .6rem; }
+.kanji-stats {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .45rem; margin-block: .8rem;
+}
+.kanji-stats div {
+  padding: .6rem .8rem; background: var(--ak-bg);
+  border: 1px solid var(--ak-border); border-radius: var(--ak-radius);
+}
+.kanji-stats dt { color: var(--ak-muted); font-size: .82rem; }
+.kanji-stats dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
+.kanji-legend { list-style: none; padding: 0; margin-block: 0 .65rem; font-size: .8rem; }
+.kanji-legend li, .inline-check { display: inline-flex; align-items: center; gap: .35rem; }
+.inline-check { flex-direction: row; min-block-size: 3rem; cursor: pointer; }
+.inline-check input { accent-color: var(--ak-accent); }
+.kanji-scroll {
+  max-block-size: min(33rem, 70vh); overflow: auto; scrollbar-gutter: stable;
+  padding: .5rem; background: var(--ak-bg);
+  border: 1px solid var(--ak-border); border-radius: var(--ak-radius);
+}
+.kanji-scroll:focus-visible { outline: 2px solid var(--ak-accent); outline-offset: 2px; }
+.kanji-tiles {
+  font-family: "Noto Sans CJK JP", "Hiragino Sans", "Yu Gothic", Meiryo, sans-serif;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(1.85rem, 1fr));
+  gap: .2rem; margin: 0; padding: 0; list-style: none;
+}
+.kanji-tile {
+  display: grid; place-items: center; aspect-ratio: 1; line-height: 1;
+  border-radius: .25rem; font-size: 1rem;
+}
+.kanji-swatch { inline-size: .9rem; block-size: .9rem; border-radius: .2rem; }
+.kanji-panel [data-level="0"] { background: var(--ak-subtle); color: var(--ak-muted); }
+.kanji-panel [data-level="1"] { background: #ab3339; color: #fff; }
+.kanji-panel [data-level="2"] { background: #f2a05d; color: #26190f; }
+.kanji-panel [data-level="3"] { background: #e3cd66; color: #231e08; }
+.kanji-panel [data-level="4"] { background: #a7d885; color: #1d3016; }
+.kanji-panel [data-level="5"] { background: #176844; color: #fff; }
+.kanji-panel [hidden], .schedule-form [hidden] { display: none; }
+
+.schedule-list { padding: 0; margin: 0; list-style: none; }
+.schedule-item {
+  border: 1px solid var(--ak-border); border-radius: var(--ak-radius);
+  margin-block-end: .5rem; padding: .75rem;
+}
+.schedule-item-heading, .schedule-actions, .schedule-weekdays, .schedule-interval {
+  display: flex; align-items: center; flex-wrap: wrap; gap: .3rem .8rem;
+}
+.schedule-item-heading { justify-content: space-between; margin-block-end: .5rem; }
+.schedule-item-heading h4 { margin: 0; }
+.schedule-actions summary, .schedule-editor summary { cursor: pointer; }
+.schedule-editor[open], .schedule-actions details[open] { padding-block-end: .25rem; }
+.schedule-editor .schedule-form { padding-block-start: .75rem; }
+.new-schedule > summary { min-block-size: 3rem; align-content: center; font-weight: 650; }
+.new-schedule > summary .icon { margin-inline-end: .35rem; vertical-align: middle; }
+.schedule-form { max-inline-size: 54rem; }
+.schedule-form :is(input:not([type="checkbox"]), select, textarea) { min-block-size: 3rem; font-size: max(1rem, 1em); }
+.schedule-form .schedule-interval input { inline-size: 5rem; }
+.schedule-options { min-inline-size: 0; border: 1px solid var(--ak-border); border-radius: var(--ak-radius); }
+.schedule-options legend { font-weight: 650; }
+
+.kanji-panel, #metric-schedules, .schedule-form { scroll-margin-block-start: 4.25rem; }

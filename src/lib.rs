@@ -6,10 +6,12 @@ mod backup;
 mod client_credentials;
 mod error;
 mod immersion;
+mod kanji;
 mod learning;
 mod private_logs;
 mod progress;
 mod reports;
+mod schedules;
 mod telemetry;
 mod web;
 
@@ -135,6 +137,17 @@ pub async fn serve(listener: tokio::net::TcpListener, app: App) -> std::io::Resu
             }
         }
     });
+    let scheduler = app.db.clone();
+    let scheduler_task = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            interval.tick().await;
+            if let Err(error) = schedules::tick(&scheduler, chrono::Utc::now()).await {
+                tracing::warn!(%error, "Could not check for due metric schedules");
+            }
+        }
+    });
     let result = axum::serve(
         listener,
         router(app).into_make_service_with_connect_info::<SocketAddr>(),
@@ -144,6 +157,7 @@ pub async fn serve(listener: tokio::net::TcpListener, app: App) -> std::io::Resu
     })
     .await;
     cleanup_task.abort();
+    scheduler_task.abort();
     result
 }
 

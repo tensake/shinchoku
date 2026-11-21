@@ -7,9 +7,11 @@ mod data;
 mod entries;
 mod forecast;
 mod immersion;
+mod kanji;
 mod leaderboard;
 mod manual;
 mod private_logs;
+mod schedules;
 mod settings;
 mod styles;
 mod telemetry;
@@ -49,6 +51,21 @@ pub fn routes() -> Router<App> {
             get(settings::entry_page).post(settings::add_entry),
         )
         .route("/entries/{id}/delete", post(settings::delete_entry))
+        .route("/entries/schedules", post(schedules::create))
+        .route("/entries/schedules/{id}", post(schedules::edit))
+        .route("/entries/schedules/{id}/state", post(schedules::state))
+        .route(
+            "/assets/learning-tools.js",
+            get(|| async {
+                (
+                    [(
+                        header::CONTENT_TYPE,
+                        "application/javascript; charset=utf-8",
+                    )],
+                    include_str!("../assets/learning-tools.js"),
+                )
+            }),
+        )
         .route(
             "/private-logs",
             get(|| async { Redirect::to("/settings/data#log-encryption") }),
