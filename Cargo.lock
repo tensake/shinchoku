@@ -12,6 +12,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "aikyatchi"
+version = "0.1.0"
+source = "git+https://github.com/kouzan-org/aikyatchi?rev=f50877c5b1249c6357123f8a5a90ed07867119ca#f50877c5b1249c6357123f8a5a90ed07867119ca"
+dependencies = [
+ "leptos",
+ "pulldown-cmark",
+ "pulldown-cmark-escape",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2309,6 +2321,7 @@ dependencies = [
 name = "shinchoku"
 version = "0.1.0"
 dependencies = [
+ "aikyatchi",
  "argon2",
  "axum",
  "base64",
@@ -2316,7 +2329,7 @@ dependencies = [
  "dotenvy",
  "getrandom 0.4.3",
  "leptos",
- "pulldown-cmark",
+ "regex",
  "rust_decimal",
  "serde",
  "serde_json",

@@ -6,6 +6,7 @@ rust-version = "1.94"
 license = "GPL-3.0-only"
 
 [dependencies]
+aikyatchi = { git = "https://github.com/kouzan-org/aikyatchi", rev = "f50877c5b1249c6357123f8a5a90ed07867119ca", features = ["ssr"] }
 argon2 = { version = "0.5", features = ["std"] }
 axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
@@ -13,7 +14,7 @@ chrono = { version = "0.4", features = ["serde"] }
 dotenvy = "0.15"
 getrandom = "0.4"
 leptos = { version = "0.8", features = ["ssr"] }
-pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
+regex = "1"
 rust_decimal = { version = "1", features = ["serde-float"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

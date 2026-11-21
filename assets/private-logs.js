@@ -53,7 +53,8 @@
             }
             const remove = document.createElement("button");
             remove.type = "button";
-            remove.className = "button";
+            remove.className = "ak-button";
+            remove.dataset.variant = "danger";
             remove.textContent = "Delete encrypted record";
             remove.onclick = safe(async () => {
                 if (!window.confirm("Delete this encrypted record?")) return;

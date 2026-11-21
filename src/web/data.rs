@@ -1,4 +1,9 @@
+use aikyatchi::{
+    Badge, Button, ButtonType, ButtonVariant, Counter, CounterOptions, Field, LogEntry, LogOptions,
+    LogView, PickerItem, ProgressBar, Section, SegmentedPicker, Table, Tone,
+};
 use chrono::{Days, Utc};
+use rust_decimal::prelude::ToPrimitive;
 
 use axum::{
     Form,
@@ -99,25 +104,44 @@ pub async fn dashboard(
     } else {
         "Last 7 days in UTC, net change"
     };
-    let hint = if page.logs.is_empty() {
-        Some(
-            view! { <div class="empty"><p>"Connect a learning source to start recording activity."</p>
-            <a class="button" href="/docs/api">{icon("book-open")}"Read the API guide"</a></div> },
-        )
-    } else {
-        None
+    let page_is_empty = page.logs.is_empty();
+    let logs = page
+        .logs
+        .into_iter()
+        .map(|event| {
+            let metric = totals.iter().find(|total| total.key == event.metric);
+            let unit = metric.map_or("count", |metric| metric.unit.as_str());
+            let mut row = LogEntry::new(
+                event.id.to_string(),
+                metric.map_or(event.metric, |metric| metric.label.clone()),
+            );
+            row.detail = Some(amount(Some(event.amount), unit));
+            row.category = Some(event.language);
+            row.source = Some(event.source);
+            row.time = Some(event.occurred_at.format("%d %b %Y, %H:%M UTC").to_string());
+            row.datetime = Some(event.occurred_at.to_rfc3339());
+            row
+        })
+        .collect::<Vec<_>>();
+    let log_options = LogOptions {
+        empty_title: "No recent activity".into(),
+        empty_description: Some("Connect a learning source to start recording activity.".into()),
+        ..Default::default()
     };
-    let logs = (!page.logs.is_empty()).then(|| event_table(page.logs, &totals));
     let progress_card = japanese.map(|progress| {
-        let current = progress.percentage.normalize().to_string();
+        let value = progress.percentage.to_f64().unwrap_or_default();
         view! {
-            <section class="panel progress-card" id="dashboard-progress">
-                <div class="section-heading"><div><h2>"Japanese progress"</h2><p>{format!("{} preset", user.progress_preset)}</p></div>{icon("chart-line")}</div>
-                <p class="progress-number">{format!("{current}%")}</p>
-                <progress max="100" value=current aria-label="Japanese progress"></progress>
-                <h3>{progress.stage.title().to_owned()}</h3>
-                <p class="muted">{format!("Stage {} of 34", progress.stage.stage)}</p>
-                <p class="stage-description">{progress.stage.description().to_owned()}</p>
+            <section class="ak-section progress-card" id="dashboard-progress">
+                <div class="section-heading"><div><h2>"Japanese progress"</h2><p id="dashboard-preset">{format!("{} preset", user.progress_preset)}</p></div>{icon("chart-line")}</div>
+                <p class="progress-number"><Counter value=value options=CounterOptions {
+                    decimals: 2, suffix: "%".into(), ..Default::default()
+                } /></p>
+                <ProgressBar value=value label="Japanese progress" />
+                <div id="dashboard-stage">
+                    <h3>{progress.stage.title().to_owned()}</h3>
+                    <p class="muted">{format!("Stage {} of 34", progress.stage.stage)}</p>
+                    <p class="stage-description">{progress.stage.description().to_owned()}</p>
+                </div>
                 <a href="/settings/profile">"Progress preferences"{icon("arrow-right")}</a>
             </section>
         }
@@ -125,38 +149,54 @@ pub async fn dashboard(
     let body = view! {
         {heading("Learning dashboard", "")}
         <section class="quick-stats" id="dashboard-stats" aria-label="Quick stats">{cards}</section>
-        <div class="insights">
-            <section class="panel chart-card">
+        <div class="insights" id="dashboard-insights">
+            <Section class="chart-card">
                 <div class="section-heading">
-                    <div><h2>"Daily activity"</h2><p>{activity_label}</p></div>
-                    <form class="chart-filter" method="get" action="/" data-auto-submit="" data-live-filter="daily-activity">
-                        <label><span class="visually-hidden">"Daily activity metric"</span><select name="metric">{metric_options}</select></label>
-                        <noscript><button class="button" type="submit">"Update chart"</button></noscript>
+                    <div><h2>"Daily activity"</h2><p id="daily-activity-label">{activity_label}</p></div>
+                    <form class="chart-filter" method="get" action="/" data-auto-submit="" data-live-filter="daily-activity-label daily-activity">
+                        <label><span class="visually-hidden">"Daily activity metric"</span><select class="ak-input" name="metric">{metric_options}</select></label>
+                        <noscript><Button kind=ButtonType::Submit variant=ButtonVariant::Outline>"Update chart"</Button></noscript>
                     </form>
                 </div>
                 <div id="daily-activity">{charts::activity(series)}</div>
-            </section>
+            </Section>
             {progress_card}
         </div>
-        <section class="panel" id="dashboard-recent">
+        <section class="ak-section" id="dashboard-recent">
             <div class="section-heading"><h2>"Recent activity"</h2><a href="/data">"View learning data"{icon("arrow-right")}</a></div>
-            {hint}{logs}
+            <LogView entries=logs label="Recent activity" options=log_options />
+            <div id="dashboard-connect">
+                {page_is_empty.then(|| view! { <a href="/docs/api">"Read the API guide"</a> })}
+            </div>
         </section>
     };
     if query.live == Some(true) {
-        return Ok(axum::response::Html(body.to_html()).into_response());
+        return Ok(super::styles::fragment(body.to_html()).into_response());
     }
     Ok(shell(&user, "dashboard", "Dashboard", body).into_response())
 }
 
 fn stat_card(total: &Total, symbol: &'static str) -> impl IntoView {
+    let options = CounterOptions {
+        decimals: if total.unit == "count" { 0 } else { 2 },
+        grouping: Some(','),
+        suffix: match total.unit.as_str() {
+            "hours" => " h",
+            "percentage" => "%",
+            _ => "",
+        }
+        .into(),
+        ..Default::default()
+    };
+    let value = total
+        .value
+        .and_then(|value| value.to_f64())
+        .unwrap_or(f64::NAN);
     view! {
-        <article class="panel stat-card">
+        <section class="ak-section stat-card" data-stat=total.key.clone()>
             <div>{icon(symbol)}<h2>{total.label.clone()}</h2></div>
-            <p class="stat-value" data-counter=total.key.clone() data-value=total.value.map(|value| value.to_string()).unwrap_or_default()>
-                <span class="counter-current">{amount(total.value.map(|value| value.round_dp(2)), &total.unit)}</span>
-            </p>
-        </article>
+            <p><Counter value=value options=options /></p>
+        </section>
     }
 }
 
@@ -290,12 +330,8 @@ pub async fn overview(
     let event_metrics = metric_options(&metrics, query.metric.as_deref());
     let ranges = HISTORY_RANGES
         .into_iter()
-        .map(|range| {
-            view! {
-                <option value=range selected=range == days>{format!("{range} days")}</option>
-            }
-        })
-        .collect_view();
+        .map(|range| PickerItem::new(range.to_string(), format!("{range} days")))
+        .collect::<Vec<_>>();
     let history_label = format!("{} for {} (UTC)", series.metric.label, user.language);
     let offset = logs.offset;
     let previous = (offset > 0).then(|| query.link((offset - logs.max).max(0)));
@@ -309,30 +345,30 @@ pub async fn overview(
     let target = query.target.map(|value| value.to_string());
     let body = view! {
         {heading("Learning data", "Browse your metrics and the events that contribute to them.")}
-        <section class="panel chart-card">
+        <Section class="chart-card">
             <div class="section-heading">
                 <div><h2>"Progress over time"</h2><p id="history-label">{history_label}</p></div>
-                <div class="chart-filter">
-                    <label><span class="visually-hidden">"Progress metric"</span><select name="chart_metric" form="learning-filters">{history_metrics}</select></label>
-                    <label><span class="visually-hidden">"Progress range"</span><select name="days" form="learning-filters">{ranges}</select></label>
-                    <noscript><button class="button" type="submit" form="learning-filters">"Update chart"</button></noscript>
-                </div>
+                <form id="learning-filters" class="chart-filter" method="get" action="/data" data-auto-submit=""
+                    data-live-filter="history-label learning-history forecasts event-results">
+                    {target.map(|value| view! { <input type="hidden" name="target" value=value /> })}
+                    <label><span class="visually-hidden">"Progress metric"</span><select class="ak-input" name="chart_metric">{history_metrics}</select></label>
+                    <SegmentedPicker name="days" label="Progress range" selected=days.to_string() items=ranges class="history-range" size=aikyatchi::ButtonSize::Small />
+                    <noscript><Button kind=ButtonType::Submit variant=ButtonVariant::Outline>"Update chart"</Button></noscript>
+                </form>
             </div>
             <div id="learning-history">{charts::history(series)}</div>
-        </section>
+        </Section>
         {forecasts}
-        <section class="panel">
+        <Section>
             <div class="section-heading"><h2>"Event log"</h2></div>
-            <form id="learning-filters" class="filter-grid filter-toolbar" method="get" action="/data" data-auto-submit=""
-                data-live-filter="history-label learning-history forecasts event-results">
-                {target.map(|value| view! { <input type="hidden" name="target" value=value /> })}
-                <label>"Metric"<select name="metric"><option value="">"All metrics"</option>{event_metrics}</select></label>
-                <label>"Source"<input name="source" placeholder="anki" value=query.source.unwrap_or_default() maxlength="64" /></label>
-                <label>"Language"<input name="language" placeholder="ja" value=query.language.unwrap_or_default() maxlength="35" /></label>
-                <label>"From (UTC)"<input type="date" name="from" value=query.from.unwrap_or_default() /></label>
-                <label>"Before (UTC)"<input type="date" name="to" value=query.to.unwrap_or_default() /></label>
-                <button class="button" type="submit" data-filter-submit="">"Filter"</button>
-            </form>
+            <div class="filter-grid">
+                <Field label="Metric"><select class="ak-input" form="learning-filters" name="metric"><option value="">"All metrics"</option>{event_metrics}</select></Field>
+                <Field label="Source"><input class="ak-input" form="learning-filters" name="source" placeholder="anki" value=query.source.unwrap_or_default() maxlength="64" /></Field>
+                <Field label="Language"><input class="ak-input" form="learning-filters" name="language" placeholder="ja" value=query.language.unwrap_or_default() maxlength="35" /></Field>
+                <Field label="From (UTC)"><input class="ak-input" form="learning-filters" type="date" name="from" value=query.from.unwrap_or_default() /></Field>
+                <Field label="Before (UTC)"><input class="ak-input" form="learning-filters" type="date" name="to" value=query.to.unwrap_or_default() /></Field>
+                <button class="ak-button" data-variant="outline" type="submit" data-filter-submit="" form="learning-filters">"Filter"</button>
+            </div>
             <div id="event-results">
                 <div class="section-heading"><h3>"Metric totals"</h3></div>
                 {totals_table(totals)}
@@ -340,12 +376,12 @@ pub async fn overview(
                 {listing}
             {(previous.is_some() || next.is_some()).then(|| view! {
                 <nav class="pagination" aria-label="Event log pages">
-                    {previous.map(|url| view! { <a class="button" href=url>{icon("chevron-left")}"Previous"</a> })}
-                    {next.map(|url| view! { <a class="button" href=url>"Next"{icon("chevron-right")}</a> })}
+                    {previous.map(|url| view! { <a class="ak-button" data-variant="outline" href=url>{icon("chevron-left")}"Previous"</a> })}
+                    {next.map(|url| view! { <a class="ak-button" data-variant="outline" href=url>"Next"{icon("chevron-right")}</a> })}
                 </nav>
             })}
             </div>
-        </section>
+        </Section>
         {encrypted}
     };
     Ok(shell(&user, "data", "Learning data", body).into_response())
@@ -369,34 +405,35 @@ pub async fn admin(
         <tr>
             <th scope="row"><a href=format!("/admin/{}", user.id)>{user.display_name}</a></th>
             <td><code>{user.username}</code></td>
-            <td>{if user.is_admin { "Administrator" } else { "Learner" }}</td>
-            <td>{if user.must_change_password { "Setup pending" } else { "Active" }}</td>
+            <td><Badge tone=if user.is_admin { Tone::Info } else { Tone::Neutral }>{if user.is_admin { "Administrator" } else { "Learner" }}</Badge></td>
+            <td><Badge tone=if user.must_change_password { Tone::Warning } else { Tone::Success }>{if user.must_change_password { "Setup pending" } else { "Active" }}</Badge></td>
         </tr>
     }).collect_view();
     let body = view! {
         {heading("Administration", "Manage user accounts and view their learning totals.")}
-        <section class="panel">
+        <Section>
             <div class="section-heading"><h2>"Users"</h2></div>
-            <div class="table-wrap"><table>
-                <thead><tr><th>"Name"</th><th>"Username"</th><th>"Role"</th><th>"Status"</th></tr></thead>
-                <tbody>{rows}</tbody>
-            </table></div>
+            <Table label="Users" head=|| view! {
+                <tr><th scope="col">"Name"</th><th scope="col">"Username"</th><th scope="col">"Role"</th><th scope="col">"Status"</th></tr>
+            }>
+                {rows}
+            </Table>
             {(offset > 0 || more).then(|| view! {
                 <nav class="pagination" aria-label="User pages">
-                    {(offset > 0).then(|| view! { <a class="button" href=format!("/admin?max={max}&offset={}", (offset - max).max(0))>"Previous"</a> })}
-                    {more.then(|| view! { <a class="button" href=format!("/admin?max={max}&offset={}", offset + max)>"Next"</a> })}
+                    {(offset > 0).then(|| view! { <a class="ak-button" data-variant="outline" href=format!("/admin?max={max}&offset={}", (offset - max).max(0))>"Previous"</a> })}
+                    {more.then(|| view! { <a class="ak-button" data-variant="outline" href=format!("/admin?max={max}&offset={}", offset + max)>"Next"</a> })}
                 </nav>
             })}
-        </section>
-        <section class="panel">
+        </Section>
+        <Section>
             <div class="section-heading"><div><h2>"Add user"</h2><p>"The user will choose a new password the first time they sign in."</p></div></div>
             <form class="padded filter-grid" action="/admin" method="post" autocomplete="off">
-                <label>"Username"<input name="username" pattern="[a-z0-9_-]{3,40}" required /></label>
-                <label>"Display name"<input name="display_name" maxlength="80" required /></label>
-                <label>"Temporary password"<input name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></label>
-                <button class="button primary" type="submit">{icon("plus")}"Add user"</button>
+                <Field label="Username"><input class="ak-input" name="username" pattern=r"[a-z0-9_\-]{3,40}" required /></Field>
+                <Field label="Display name"><input class="ak-input" name="display_name" maxlength="80" required /></Field>
+                <Field label="Temporary password"><input class="ak-input" name="password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></Field>
+                <Button kind=ButtonType::Submit variant=ButtonVariant::Primary>{icon("plus")}"Add user"</Button>
             </form>
-        </section>
+        </Section>
     };
     Ok(shell(&identity.user, "admin", "Administration", body).into_response())
 }
@@ -442,18 +479,18 @@ pub async fn admin_user(
     let body = view! {
         <a class="back-link" href="/admin">{icon("chevron-left")}"All users"</a>
         {heading(&profile.display_name, &format!("Account {} ({})", profile.username, profile.id))}
-        <section class="panel"><div class="section-heading"><h2>"Learning totals across all languages"</h2></div>{totals_table(totals)}</section>
-        <section class="panel"><div class="section-heading"><h2>"Recent activity"</h2></div>{list}</section>
+        <Section><div class="section-heading"><h2>"Learning totals across all languages"</h2></div>{totals_table(totals)}</Section>
+        <Section><div class="section-heading"><h2>"Recent activity"</h2></div>{list}</Section>
         {(!profile.is_admin).then(|| view! {
-            <section class="panel padded">
+            <Section>
                 <details class="danger"><summary>"Delete account"</summary>
                     <p>"This permanently deletes the account, its metrics, and its events."</p>
                     <form method="post" action=format!("/admin/{id}/delete")>
-                        <label>"Type the username to confirm"<input name="username" required /></label>
-                        <button class="button danger-button" type="submit">"Permanently delete account"</button>
+                        <Field label="Type the username to confirm"><input class="ak-input" name="username" required /></Field>
+                        <Button kind=ButtonType::Submit variant=ButtonVariant::Danger>"Permanently delete account"</Button>
                     </form>
                 </details>
-            </section>
+            </Section>
         })}
     };
     Ok(shell(&identity.user, "admin", "Administration", body).into_response())

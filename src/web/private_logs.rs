@@ -1,3 +1,4 @@
+use aikyatchi::{Button, ButtonType, ButtonVariant, Checkbox, Field};
 use axum::{
     Form, Json,
     extract::ConnectInfo,
@@ -35,24 +36,24 @@ pub fn preference(user: &crate::auth::Profile, has_entries: bool) -> impl IntoVi
             <h3>"Log encryption"</h3>
             <p class="muted">"Encrypt new metric and telemetry entries on your device. Existing entries keep their original format. Reports and leaderboards use readable entries."</p>
             <form id="encryption-mode" method="post" action="/settings/data/encryption">
-                <label class="checkbox"><input id="encryption-enabled" type="checkbox" name="enabled" value="true" checked=enabled />"Encrypt new logs"</label>
-                <button type="submit" class="button">"Save preference"</button>
+                <Checkbox name="enabled" value="true" checked=enabled label="Encrypt new logs" />
+                <Button kind=ButtonType::Submit variant=ButtonVariant::Outline>"Save preference"</Button>
             </form>
             {enrolled.then(|| view! {
-                <button type="button" id="encryption-change-password" class="button">"Change account password"</button>
+                <button type="button" id="encryption-change-password" class="ak-button" data-variant="outline">"Change account password"</button>
             })}
             {(!enrolled && (enabled || has_entries)).then(|| view! {
-                <button type="button" id="encryption-upgrade" class="button">"Set up password-based encryption"</button>
+                <button type="button" id="encryption-upgrade" class="ak-button" data-variant="outline">"Set up password-based encryption"</button>
             })}
             <form id="encryption-setup" hidden>
                 <p>"Choose a new account password. Use it to sign in to Shinchoku, Miiru, and Anki. Keep a copy somewhere safe so you can recover your encrypted logs."</p>
-                <label>"Current password"<input id="encryption-current" type="password" autocomplete="current-password" maxlength="1024" required /></label>
-                <label>"New password"<input id="encryption-password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></label>
-                <label>"Confirm new password"<input id="encryption-confirm" type="password" autocomplete="new-password" required /></label>
+                <Field label="Current password"><input class="ak-input" id="encryption-current" type="password" autocomplete="current-password" maxlength="1024" required /></Field>
+                <Field label="New password"><input class="ak-input" id="encryption-password" type="password" autocomplete="new-password" minlength="12" maxlength="1024" required /></Field>
+                <Field label="Confirm new password"><input class="ak-input" id="encryption-confirm" type="password" autocomplete="new-password" required /></Field>
                 {(!enrolled && has_entries).then(|| view! {
-                    <label>"Previous encryption key"<input id="encryption-legacy" type="password" autocomplete="off" minlength="64" maxlength="64" required /></label>
+                    <Field label="Previous encryption key"><input class="ak-input" id="encryption-legacy" type="password" autocomplete="off" minlength="64" maxlength="64" required /></Field>
                 })}
-                <button type="submit" class="button">"Save account password"</button>
+                <Button kind=ButtonType::Submit variant=ButtonVariant::Outline>"Save account password"</Button>
             </form>
             <p id="encryption-status" role="status"></p>
         </section>
@@ -67,21 +68,21 @@ pub fn encrypted_entries(
     let enrolled = user.client_salt.is_some();
     let metric_options = metrics.map(|metrics| super::manual::metric_picker(metrics, "vocabulary"));
     view! {
-        <section class="panel padded" id="private-log-app" data-account=id data-enrolled=enrolled.to_string()>
+        <section class="ak-section" id="private-log-app" data-account=id data-enrolled=enrolled.to_string()>
             <h3>"Encrypted entries"</h3>
             <p id="private-status" role="status"></p>
             {metric_options.map(|options| view! {
                 <form id="private-add">
                     {options}
-                    <label>"Amount"<input id="private-amount" type="number" min="0" step="any" required /></label>
-                    <label>"Note"<input id="private-note" type="text" maxlength="2000" /></label>
-                    <button type="submit" class="button" disabled id="private-save">"Add encrypted entry"</button>
+                    <Field label="Amount"><input class="ak-input" id="private-amount" type="number" min="0" step="any" required /></Field>
+                    <Field label="Note"><input class="ak-input" id="private-note" type="text" maxlength="2000" /></Field>
+                    <button type="submit" class="ak-button" data-variant="outline" disabled id="private-save">"Add encrypted entry"</button>
                 </form>
             })}
             <div id="private-records"></div>
             <nav class="pagination" aria-label="Encrypted entry pages">
-                <button type="button" id="private-prev" class="button" disabled>"Previous"</button>
-                <button type="button" id="private-next" class="button" disabled>"Next"</button>
+                <button type="button" id="private-prev" class="ak-button" data-variant="outline" disabled>"Previous"</button>
+                <button type="button" id="private-next" class="ak-button" data-variant="outline" disabled>"Next"</button>
             </nav>
         </section>
         <script defer src="/assets/private-logs.js"></script>

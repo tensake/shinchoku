@@ -120,6 +120,11 @@ async fn create(app: &Router, username: &str, temporary: &str) -> Value {
     .await
 }
 
+fn assert_chart_reading(page: &str, date: chrono::NaiveDate, value: &str) {
+    let date = date.format("%d %b %Y");
+    assert!(page.contains(&format!(r#"<th scope="row">{date}</th><td>{value}</td>"#)));
+}
+
 #[sqlx::test(migrations = false)]
 #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
 async fn learning_api_and_privacy(db: PgPool) {
@@ -680,7 +685,7 @@ async fn browser_session_setup_and_rate_limit(db: PgPool) {
         StatusCode::OK,
     )
     .await;
-    assert!(String::from_utf8_lossy(&page).contains("data-theme=\"catppuccin\""));
+    assert!(String::from_utf8_lossy(&page).contains("data-ak-theme=\"catppuccin-mocha\""));
     let settings = json!({
         "version": 1, "display_name": "Updated through the browser",
         "theme": "tokyo-night", "language": "ja", "progress_preset": "tenset"
@@ -966,9 +971,11 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
     )
     .await;
     let page = String::from_utf8(page).unwrap();
-    assert!(page.contains(&format!("{}: 5", today.format("%d %b"))));
-    assert!(page.contains(&format!("{}: no activity", yesterday.format("%d %b"))));
-    assert_eq!(page.matches("class=\"chart-label chart-value\"").count(), 1);
+    assert!(page.contains("data-ak-chart=\"line\""));
+    assert!(page.contains("data-ak-counter=\"\""));
+    assert!(page.contains("data-ak-log="));
+    assert_chart_reading(&page, today, "5");
+    assert_chart_reading(&page, yesterday, "0");
     let page = expect(
         web(
             &app,
@@ -984,8 +991,8 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
     )
     .await;
     let page = String::from_utf8(page).unwrap();
-    assert!(page.contains(&format!("{}: 15", earlier.format("%d %b"))));
-    assert!(page.contains(&format!("{}: -5", today.format("%d %b"))));
+    assert_chart_reading(&page, earlier, "15 pp");
+    assert_chart_reading(&page, today, "-5 pp");
 
     let page = expect(
         web(
@@ -1356,8 +1363,8 @@ async fn checkpoints_replace_previous_totals_and_reconcile_opening_imports(db: P
     )
     .await;
     let dashboard = String::from_utf8(dashboard).unwrap();
-    assert!(dashboard.contains(&format!("{}: 1700", yesterday.format("%d %b"))));
-    assert!(dashboard.contains(&format!("{}: 2031", today.format("%d %b"))));
+    assert_chart_reading(&dashboard, yesterday, "1700");
+    assert_chart_reading(&dashboard, today, "2031");
     let graph = expect(
         web(&app, Method::GET, "/data", Some(cookie), None, "", PEER).await,
         StatusCode::OK,

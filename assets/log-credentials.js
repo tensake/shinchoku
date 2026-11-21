@@ -142,7 +142,7 @@
     const preference = field("log-encryption");
     if (!preference) return;
     const mode = field("encryption-mode");
-    const enabled = field("encryption-enabled");
+    const enabled = mode.elements.namedItem("enabled");
     const setup = field("encryption-setup");
     const status = field("encryption-status");
     const enrolled = preference.dataset.enrolled === "true";

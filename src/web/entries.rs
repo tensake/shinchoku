@@ -1,3 +1,4 @@
+use aikyatchi::{Button, ButtonType, ButtonVariant, EmptyState, Field, Notice, Table, Tone};
 use chrono::NaiveDate;
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -111,7 +112,7 @@ pub fn browser(
                 </time></td>
                 <td>
                     <form method="post" action=action>
-                        <button type="submit" class="button entry-delete-button" data-confirm-delete="" hidden
+                        <button type="submit" class="ak-button entry-delete-button" data-variant="outline" data-confirm-delete="" hidden
                             aria-label="Delete entry" title="Delete entry">
                             <span class="delete-idle-icon">{icon("trash")}</span>
                             <span class="delete-confirm-icon">{icon("check")}</span>
@@ -119,42 +120,45 @@ pub fn browser(
                         <noscript>
                             <details class="danger entry-delete">
                                 <summary>"Delete"</summary>
-                                <button type="submit" class="button danger-button">"Permanently delete"</button>
+                                <Button kind=ButtonType::Submit variant=ButtonVariant::Danger>"Permanently delete"</Button>
                             </details>
                         </noscript>
                     </form>
                 </td>
             </tr>
-        }
+        }.into_any()
     }).collect_view();
     view! {
-        <section id="entries" class="entry-browser panel padded" aria-labelledby="entries-heading">
+        <section id="entries" class="ak-section entry-browser" aria-labelledby="entries-heading">
             <h3 id="entries-heading">"Browse entries"</h3>
-            {deleted.then(|| view! { <p class="notice" role="status">"Learning entry deleted."</p> })}
+            {deleted.then(|| view! { <Notice tone=Tone::Success announce=true>"Learning entry deleted."</Notice> })}
             <form action="/entries#entries" method="get" class="filter-grid" data-auto-submit="" data-live-filter="entry-results">
-                <label>"Search entries"<input name="q" type="search" data-live-search="" maxlength="120" value=filters.q.unwrap_or_default()
-                    placeholder="Amount, note, or entry ID" /></label>
-                <label>"Metric"<select name="metric"><option value="">"All metrics"</option>{metric_options}</select></label>
-                <label>"Source"<input name="source" maxlength="64" value=filters.source.unwrap_or_default() placeholder="manual" /></label>
-                <label>"Language"<input name="language" maxlength="35" value=filters.language.unwrap_or_default() placeholder="ja" /></label>
-                <label>"From (UTC)"<input name="from" type="date" value=filters.from.unwrap_or_default() /></label>
-                <label>"Before (UTC)"<input name="to" type="date" value=filters.to.unwrap_or_default() /></label>
-                <button class="button" type="submit" data-filter-submit="">"Filter"</button>
+                <Field label="Search entries"><input class="ak-input" name="q" type="search" data-live-search="" maxlength="120" value=filters.q.unwrap_or_default()
+                    placeholder="Amount, note, or entry ID" /></Field>
+                <Field label="Metric"><select class="ak-input" name="metric"><option value="">"All metrics"</option>{metric_options}</select></Field>
+                <Field label="Source"><input class="ak-input" name="source" maxlength="64" value=filters.source.unwrap_or_default() placeholder="manual" /></Field>
+                <Field label="Language"><input class="ak-input" name="language" maxlength="35" value=filters.language.unwrap_or_default() placeholder="ja" /></Field>
+                <Field label="From (UTC)"><input class="ak-input" name="from" type="date" value=filters.from.unwrap_or_default() /></Field>
+                <Field label="Before (UTC)"><input class="ak-input" name="to" type="date" value=filters.to.unwrap_or_default() /></Field>
+                <button class="ak-button" data-variant="outline" type="submit" data-filter-submit="">"Filter"</button>
                 <a href="/entries#entries">"Clear filters"</a>
             </form>
             <div id="entry-results">
             {if no_entries {
-                view! { <p class="muted">"No entries match these filters."</p> }.into_any()
+                view! { <EmptyState title="No entries match these filters." /> }.into_any()
             } else {
-                view! { <div class="table-wrap"><table>
-                    <thead><tr><th>"Entry"</th><th>"Amount"</th><th>"Time (UTC)"</th><th>"Actions"</th></tr></thead>
-                    <tbody>{rows}</tbody>
-                </table></div> }.into_any()
+                view! {
+                    <Table label="Learning entries" head=|| view! {
+                        <tr><th scope="col">"Entry"</th><th scope="col">"Amount"</th><th scope="col">"Time (UTC)"</th><th scope="col">"Actions"</th></tr>
+                    }>
+                        {rows}
+                    </Table>
+                }.into_any()
             }}
             {(previous.is_some() || next.is_some()).then(|| view! {
                 <nav class="pagination" aria-label="Entry pages">
-                    {previous.map(|url| view! { <a class="button" href=url>"Previous"</a> })}
-                    {next.map(|url| view! { <a class="button" href=url>"Next"</a> })}
+                    {previous.map(|url| view! { <a class="ak-button" data-variant="outline" href=url>"Previous"</a> })}
+                    {next.map(|url| view! { <a class="ak-button" data-variant="outline" href=url>"Next"</a> })}
                 </nav>
             })}
             </div>

@@ -1,3 +1,4 @@
+use aikyatchi::{Button, ButtonType, ButtonVariant, Field, Table};
 use chrono::{Days, NaiveDate, Utc};
 use leptos::prelude::*;
 use rust_decimal::{Decimal, prelude::ToPrimitive};
@@ -150,10 +151,11 @@ pub async fn panel(
         Some(view! {
             <h3>"JLPT study milestones"</h3>
             <p class="muted">"A milestone date estimates when both study targets will be met. The targets are approximate. Exam readiness also depends on grammar, reading and listening."</p>
-            <div class="table-wrap"><table>
-                <thead><tr><th>"Level"</th><th>"Word target"</th><th>"Kanji target"</th><th>"Estimated milestone"</th></tr></thead>
-                <tbody>{rows}</tbody>
-            </table></div>
+            <Table label="JLPT milestones" head=|| view! {
+                <tr><th scope="col">"Level"</th><th scope="col">"Word target"</th><th scope="col">"Kanji target"</th><th scope="col">"Estimated milestone"</th></tr>
+            }>
+                {rows}
+            </Table>
         })
     } else {
         None
@@ -161,15 +163,15 @@ pub async fn panel(
     let metric = metric.to_owned();
     let label = selected.label;
     Ok(view! {
-        <section class="panel padded" id="forecasts">
+        <section class="ak-section" id="forecasts">
             <h2>"Learning forecasts"</h2>
             <p class="muted">"Estimates use up to 90 days of net growth, including days without activity. They appear after at least two weeks of data with a positive pace."</p>
             {milestones}
             <h3>{format!("{label} goal")}</h3>
             <form class="filter-grid" action="/data#forecasts">
                 <input type="hidden" name="chart_metric" value=metric />
-                <label>{format!("Target ({})", selected.unit)}<input type="number" name="target" min="0.000001" step="any" required value=target.map(|value| value.to_string()).unwrap_or_default() /></label>
-                <button class="button" type="submit">"Estimate date"</button>
+                <Field label=format!("Target ({})", selected.unit)><input class="ak-input" type="number" name="target" min="0.000001" step="any" required value=target.map(|value| value.to_string()).unwrap_or_default() /></Field>
+                <Button kind=ButtonType::Submit variant=ButtonVariant::Outline>"Estimate date"</Button>
                 {result.map(|result| view! { <output>{result}</output> })}
             </form>
         </section>
