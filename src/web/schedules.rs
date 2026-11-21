@@ -148,8 +148,8 @@ fn editor(
             <div class="entry-fields">
                 <Field label="Repeats"><select class="ak-input" name="pattern" required>{patterns}</select></Field>
                 <Field label="Repeat every">
-                    <div class="schedule-interval"><input class="ak-input" name="interval" type="number" min="1" max="12"
-                        value=values.interval required /><span data-schedule-interval-unit="">{unit}</span></div>
+                    <span class="schedule-interval"><input class="ak-input" name="interval" type="number" min="1" max="12"
+                        value=values.interval required /><span data-schedule-interval-unit="">{unit}</span></span>
                 </Field>
             </div>
             <fieldset class="schedule-options" data-schedule-option="weekly">

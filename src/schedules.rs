@@ -75,8 +75,9 @@ impl Recurrence {
                 let elapsed_months = earliest_month - month_index(start);
                 let first_month = earliest_month + (-elapsed_months).rem_euclid(interval);
                 // Gregorian dates and weekdays repeat every 400 years.
-                (first_month..=(9999 * 12 + 11).min(first_month + 4800))
+                (first_month..=(9999 * 12 + 11))
                     .step_by(self.interval as usize)
+                    .take(4800)
                     .find_map(|month| {
                         let year = (month / 12) as i32;
                         let month = (month % 12 + 1) as u32;
@@ -270,7 +271,7 @@ async fn first_run(
             .ok_or_else(|| Error::bad("This date and repetition pattern have no upcoming dates"))?;
         let at = utc_at(conn, date, time, zone).await?;
         if at >= now {
-            return Ok((date, at));
+            return Ok((date, learning::validate_timestamp(at)?));
         }
         earliest = date
             .succ_opt()
@@ -521,8 +522,13 @@ async fn run_due(
             enabled = false;
             break;
         };
+        let next_run = utc_at(&mut tx, next, schedule.local_time, &schedule.timezone).await?;
+        if next_run.year() > 9999 {
+            enabled = false;
+            break;
+        }
         date = next;
-        at = utc_at(&mut tx, date, schedule.local_time, &schedule.timezone).await?;
+        at = next_run;
     }
     advance(&mut tx, id, enabled, last_date, date, at).await?;
     tx.commit().await?;
