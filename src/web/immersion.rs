@@ -1,3 +1,6 @@
+use aikyatchi::{
+    ChartAxis, ChartOptions, ChartPoint, EmptyState, Field, LineChart, Section, Table,
+};
 use axum::{
     extract::{Query, State},
     response::{IntoResponse, Response},
@@ -66,54 +69,60 @@ pub async fn dashboard(
     let saturation = ordered.then(|| saturation(&episodes));
 
     let body = view! {
-        {heading("Anime immersion", "Explore what you watched, what you encountered, and how you watched it.")}
-        {super::components::report_tabs("/telemetry/immersion")}
-        <section class="panel padded">
-            <form class="filter-grid" action="/telemetry/immersion" data-auto-submit="" data-live-filter="immersion-results">
-                <label>"Anime"<select name="anime"><option value="">"All titles"</option>{options}</select></label>
-                <label>"Free-flow chart"<select name="period">
-                    <option value="week" selected=scope.period() == "week">"Weekly"</option>
-                    <option value="month" selected=scope.period() == "month">"Monthly"</option>
-                </select></label>
-                <button class="button" type="submit" data-filter-submit="">"Apply"</button>
-            </form>
-        </section>
-        <div class="results-grid" id="immersion-results">
-        {empty.then(|| view! { <p class="panel empty">"No completed watches in this view."</p> })}
-        {free_flow(report.trend)}
-        {saturation}
-        <section class="panel">
-            <div class="section-heading"><div>
-                <h2>{if ordered { "Vocabulary and pauses across episodes" } else { "Recent completed watches" }}</h2>
-                <p>"Subtitle word coverage uses reviewed Anki headwords at the time of viewing."</p>
-            </div></div>
-            <div class="table-wrap"><table>
-                <thead><tr><th>"Episode"</th><th>"Watch"</th><th>"Completed (UTC)"</th><th>"Free-flow"</th>
-                    <th>"Unfamiliar words"</th><th>"Pauses per hour"</th></tr></thead>
-                <tbody>{episodes.into_iter().map(episode_row).collect_view()}</tbody>
-            </table></div>
-        </section>
-        {anki_retention(report.retention)}
-        <section class="panel padded">
-            <h2>"Kanji seen in subtitles"</h2>
-            <p class="muted">"Lighter tiles mark more frequent characters. Hover or focus a tile for its count."</p>
-            {kanji_grid(report.kanji)}
-        </section>
-        <div class="insights">
-            {tally("Speech style markers", "Counts of viewed cues with matching endings. Fictional speech often mixes styles.", report.styles, false)}
-            {tally("Voice actor dialogue", "Hours estimated from viewed subtitle cues with an unambiguous AniList speaker match.", report.actors, true)}
-        </div>
-        <section class="panel">
-            <div class="section-heading"><div><h2>"Mining by time of day"</h2>
-                <p>"Mined words per active viewing hour over the last 90 days, grouped by the Miiru device's local clock."</p></div></div>
-            <div class="table-wrap"><table><thead><tr><th>"Hour"</th><th>"Watch time"</th><th>"Words mined"</th><th>"Words per hour"</th></tr></thead>
-            <tbody>{report.hours.into_iter().map(|row| {
+    {heading("Anime immersion", "Explore what you watched, what you encountered, and how you watched it.")}
+    {super::components::report_tabs("/telemetry/immersion")}
+    <Section>
+        <form class="filter-grid" action="/telemetry/immersion" data-auto-submit="" data-live-filter="immersion-results">
+            <Field label="Anime"><select class="ak-input" name="anime"><option value="">"All titles"</option>{options}</select></Field>
+            <Field label="Free-flow chart"><select class="ak-input" name="period">
+                <option value="week" selected=scope.period() == "week">"Weekly"</option>
+                <option value="month" selected=scope.period() == "month">"Monthly"</option>
+            </select></Field>
+            <button class="ak-button" data-variant="outline" type="submit" data-filter-submit="">"Apply"</button>
+        </form>
+    </Section>
+    <div class="results-grid" id="immersion-results">
+    {empty.then(|| view! { <EmptyState title="No completed watches in this view." /> })}
+    {free_flow(report.trend)}
+    {saturation}
+    <Section>
+        <div class="section-heading"><div>
+            <h2>{if ordered { "Vocabulary and pauses across episodes" } else { "Recent completed watches" }}</h2>
+            <p>"Subtitle word coverage uses reviewed Anki headwords at the time of viewing."</p>
+        </div></div>
+        <Table label="Episodes" head=|| view! {
+            <tr><th scope="col">"Episode"</th><th scope="col">"Watch"</th><th scope="col">"Completed (UTC)"</th><th scope="col">"Free-flow"</th> <th scope="col">"Unfamiliar words"</th><th scope="col">"Pauses per hour"</th></tr>
+        }>
+            {episodes.into_iter().map(episode_row).collect_view()}
+        </Table>
+    </Section>
+    {anki_retention(report.retention)}
+    <Section>
+        <h2>"Kanji seen in subtitles"</h2>
+        <p class="muted">"Lighter tiles mark more frequent characters. Hover or focus a tile for its count."</p>
+        {kanji_grid(report.kanji)}
+    </Section>
+    <div class="insights">
+        {tally("Speech style markers", "Counts of viewed cues with matching endings. Fictional speech often mixes styles.", report.styles, false)}
+        {tally("Voice actor dialogue", "Hours estimated from viewed subtitle cues with an unambiguous AniList speaker match.", report.actors, true)}
+    </div>
+    <Section>
+        <div class="section-heading"><div><h2>"Mining by time of day"</h2>
+            <p>"Mined words per active viewing hour over the last 90 days, grouped by the Miiru device's local clock."</p></div></div>
+        <Table label="Viewing by hour" head=|| view! {
+            <tr><th scope="col">"Hour"</th><th scope="col">"Watch time"</th>
+                <th scope="col">"Words mined"</th><th scope="col">"Words per hour"</th></tr>
+        }>
+            {report.hours.into_iter().map(|row| {
                 let hours = row.active_ms / 3_600_000.0;
-                view! { <tr><th scope="row">{format!("{:0>2}:00", row.label)}</th><td>{format!("{hours:.2} h")}</td>
-                    <td>{row.mined}</td><td>{if hours > 0.0 { format!("{:.1}", row.mined as f64 / hours) } else { "—".into() }}</td></tr> }
-            }).collect_view()}</tbody></table></div>
-        </section>
-        </div>
+                view! {
+                    <tr><th scope="row">{format!("{:0>2}:00", row.label)}</th><td>{format!("{hours:.2} h")}</td>
+                        <td>{row.mined}</td><td>{if hours > 0.0 { format!("{:.1}", row.mined as f64 / hours) } else { "—".into() }}</td></tr>
+                }
+            }).collect_view()}
+        </Table>
+    </Section>
+    </div>
     };
     Ok(shell(&user, "telemetry", "Anime immersion", body).into_response())
 }
@@ -163,73 +172,37 @@ fn saturation(episodes: &[Episode]) -> impl IntoView + use<> {
         &pauses,
         pause_maximum.ceil(),
     );
-    view! {
-        <section class="panel padded">
-            <h2>"Vocabulary saturation"</h2>
-            <p class="muted">"First recorded watches in episode order. Unfamiliar words are subtitle tokens absent from your reviewed Anki headwords at the time."</p>
-            <div class="insights">{unfamiliar}{pauses}</div>
-        </section>
-    }
+    view! { <Section> <h2>"Vocabulary saturation"</h2> <p class="muted">"First recorded watches in episode order. Unfamiliar words are subtitle tokens absent from your reviewed Anki headwords at the time."</p> <div class="insights">{unfamiliar}{pauses}</div> </Section> }
 }
-
 fn curve(
     color: &'static str,
     label: &'static str,
     points: &[(&str, Option<f64>)],
     maximum: f64,
 ) -> impl IntoView + use<> {
-    let mut path = String::new();
-    let mut connected = false;
-    let span = points.len().saturating_sub(1).max(1) as f64;
-    let dots = points.iter().enumerate().filter_map(|(i, (name, value))| {
-        let Some(value) = value else { connected = false; return None; };
-        let x = 38.0 + i as f64 * 282.0 / span;
-        let y = 94.0 - value / maximum * 82.0;
-        let command = if connected { 'L' } else { 'M' };
-        connected = true;
-        path.push_str(&format!("{command}{x:.2},{y:.2} "));
-        Some(view! { <circle class="chart-bar" cx=x cy=y r="3"><title>{format!("{name} · {value:.1}")}</title></circle> })
-    }).collect_view();
-    let first = points.first().map(|(name, _)| (*name).to_owned());
-    let last = (points.len() > 1)
-        .then(|| points.last().map(|(name, _)| (*name).to_owned()))
-        .flatten();
-    let empty = path.is_empty();
-    let fallback = view! {
-                <svg class="chart" viewBox="0 0 332 120" role="img" aria-label=label>
-                    <path class="chart-grid" d="M32 12H324 M32 53H324 M32 94H324" />
-                    <text class="chart-label" x="26" y="15" text-anchor="end">{format!("{maximum:.0}")}</text>
-                    <text class="chart-label" x="26" y="97" text-anchor="end">"0"</text>
-                    <path class="chart-line" d=path fill="none" />{dots}
-                    <text class="chart-label" x="38" y="113">{first}</text>
-                    <text class="chart-label" x="324" y="113" text-anchor="end">{last}</text>
-                </svg>
-    };
-    let plot = super::charts::plot(
-        super::charts::Plot {
-            kind: "line",
-            label,
-            unit: if color == "yellow" {
-                "percentage"
-            } else {
-                "count"
-            },
-            labels: points.iter().map(|(date, _)| (*date).to_owned()).collect(),
-            values: points.iter().map(|(_, value)| *value).collect(),
-            ceiling: Some(maximum),
-            checkpoints: vec![],
-            details: vec![],
-            color,
+    let points = points
+        .iter()
+        .map(|(date, value)| ChartPoint::new(*date, *date, *value))
+        .collect::<Vec<_>>();
+    let options = ChartOptions {
+        height: 160,
+        maximum: Some(maximum),
+        x_axis: ChartAxis {
+            title: None,
+            ticks: 4,
         },
-        fallback,
-    );
-    view! {
-        <div class="compact-plot"><h3>{label}</h3>
-            {if empty { view! { <p class="muted">"No samples yet."</p> }.into_any() } else { plot.into_any() }}
-        </div>
-    }
+        color: if color == "yellow" {
+            "var(--ak-warning)"
+        } else {
+            "var(--ak-accent)"
+        }
+        .into(),
+        unit: if color == "yellow" { "%" } else { "" }.into(),
+        empty_message: "No samples yet.".into(),
+        ..Default::default()
+    };
+    view! { <div class="compact-plot"><h3>{label}</h3><LineChart label=label points=points options=options /></div> }
 }
-
 fn episode_row(episode: Episode) -> impl IntoView {
     let session_link = format!("/telemetry/{}", episode.id);
     let data = &episode.metadata;
@@ -256,17 +229,8 @@ fn episode_row(episode: Episode) -> impl IntoView {
                 total - known
             )
         });
-    view! {
-        <tr>
-            <th scope="row"><a href=link>{title}</a></th>
-            <td>{if episode.watch_number == 1 { "First recorded".into() } else { format!("Rewatch {}", episode.watch_number - 1) }}</td>
-            <td><a href=session_link>{episode.occurred_at.format("%d %b %Y").to_string()}</a></td>
-            <td>{flow}</td><td>{unknown}</td>
-            <td>{if hours > 0.0 { format!("{:.1} ({pauses:.0})", pauses / hours) } else { "—".into() }}</td>
-        </tr>
-    }
+    view! { <tr> <th scope="row"><a href=link>{title}</a></th> <td>{if episode.watch_number == 1 { "First recorded".into() } else { format!("Rewatch {}", episode.watch_number - 1) }}</td> <td><a href=session_link>{episode.occurred_at.format("%d %b %Y").to_string()}</a></td> <td>{flow}</td><td>{unknown}</td> <td>{if hours > 0.0 { format!("{:.1} ({pauses:.0})", pauses / hours) } else { "—".into() }}</td> </tr> }
 }
-
 fn anki_retention(snapshots: Vec<Retention>) -> impl IntoView {
     let totals = snapshots.first().map(|row| {
         let (remembered, reviews) = (row.total_remembered, row.total_reviews);
@@ -288,18 +252,22 @@ fn anki_retention(snapshots: Vec<Retention>) -> impl IntoView {
         })
         .collect_view();
     view! {
-        <section class="panel">
-            <div class="section-heading"><div><h2>"Anki retention"</h2>
-                <p>"Graded review answers after the card was mined. Use Sync Anki retention in Miiru to refresh this report."</p></div>
+        <Section>
+            <div class="section-heading">
+                <div>
+                    <h2>"Anki retention"</h2>
+                    <p>"Graded review answers after the card was mined. Use Sync Anki retention in Miiru to refresh this report."</p>
+                </div>
                 {totals.clone().map(|totals| view! { <strong>{totals}</strong> })}
             </div>
             {totals.is_some().then(|| view! {
-                <div class="table-wrap"><table>
-                    <thead><tr><th>"Episode"</th><th>"Remembered"</th><th>"Reviews"</th></tr></thead>
-                    <tbody>{rows}</tbody>
-                </table></div>
+                <Table label="Anki retention" head=|| view! {
+                    <tr><th scope="col">"Episode"</th><th scope="col">"Remembered"</th><th scope="col">"Reviews"</th></tr>
+                }>
+                    {rows}
+                </Table>
             })}
-        </section>
+        </Section>
     }
 }
 
@@ -310,44 +278,32 @@ fn free_flow(points: Vec<Bucket>) -> impl IntoView {
         .collect();
     if points.is_empty() {
         return view! {
-            <section class="panel padded">
+            <Section>
                 <h2>"Free-flow viewing"</h2>
                 <p class="muted">"No subtitle viewing samples yet."</p>
-            </section>
+            </Section>
         }
         .into_any();
     }
-    let bars = points.iter().map(|point| {
-        let score = 100.0 * point.uninterrupted.min(point.viewed) / point.viewed;
-        view! { <li><time datetime=point.label.clone()>{point.label.clone()}</time>
-            <meter min="0" max="100" value=score aria-label="Free-flow subtitle lines">{format!("{score:.0}%")}</meter>
-            <span>{format!("{score:.0}% · {:.0} lines", point.viewed)}</span></li> }
-    }).collect_view();
-    let plot = super::charts::plot(
-        super::charts::Plot {
-            kind: "line",
-            label: "Free-flow viewing",
-            unit: "percentage",
-            labels: points.iter().map(|point| point.label.clone()).collect(),
-            values: points
-                .iter()
-                .map(|point| Some(100.0 * point.uninterrupted.min(point.viewed) / point.viewed))
-                .collect(),
-            ceiling: Some(100.0),
-            checkpoints: vec![],
-            details: points
-                .iter()
-                .map(|point| format!("{:.0} viewed lines", point.viewed))
-                .collect(),
-            color: "blue",
-        },
-        view! { <ol class="immersion-bars">{bars}</ol> },
-    );
-    view! { <section class="panel padded">
+    let points = points
+        .into_iter()
+        .map(|point| {
+            let score = 100.0 * point.uninterrupted.min(point.viewed) / point.viewed;
+            let mut entry = ChartPoint::new(point.label.clone(), point.label, score);
+            entry.detail = Some(format!("{:.0} viewed lines", point.viewed));
+            entry
+        })
+        .collect::<Vec<_>>();
+    let options = ChartOptions {
+        maximum: Some(100.0),
+        unit: "%".into(),
+        ..Default::default()
+    };
+    view! { <Section>
         <h2>"Free-flow viewing"</h2>
         <p class="muted">"Share of viewed subtitle lines completed without a pause, rewind or mining action. Periods use UTC."</p>
-        {plot}
-    </section> }.into_any()
+        <LineChart label="Free-flow viewing" points=points options=options />
+    </Section> }.into_any()
 }
 
 fn kanji_grid(kanji: Vec<Tally>) -> impl IntoView {
@@ -371,12 +327,12 @@ fn tally(
     rows: Vec<Tally>,
     hours: bool,
 ) -> impl IntoView {
-    view! { <section class="panel padded"><h2>{title}</h2><p class="muted">{description}</p>
+    view! { <Section><h2>{title}</h2><p class="muted">{description}</p>
         <dl class="immersion-tally">{rows.into_iter().map(|row| view! {
             <div><dt>{row.label.replace("feminine_marker", "Feminine-coded").replace('_', " ")}</dt>
             <dd>{if hours { format!("{:.3} h", row.amount / 3_600_000.0) } else { format!("{:.0}", row.amount) }}</dd></div>
         }).collect_view()}</dl>
-    </section> }
+    </Section> }
 }
 
 pub async fn mining(
@@ -416,18 +372,21 @@ pub async fn mining(
     let body = view! {
         {heading("Mined words", "Find terms, example sentences and exact Miiru source links.")}
         {super::components::report_tabs("/telemetry/mined")}
-        <section class="panel padded"><form class="filter-grid" action="/telemetry/mined" data-auto-submit="" data-live-filter="mined-results">
-            <label>"Word, phrase or exact source link"<input type="search" name="q" value=q maxlength="1200" data-live-search="" /></label>
-            <button type="submit" class="button" data-filter-submit="">"Search"</button>
-        </form></section>
-        <section class="panel" id="mined-results">
+        <Section><form class="filter-grid" action="/telemetry/mined" data-auto-submit="" data-live-filter="mined-results">
+            <Field label="Word, phrase or exact source link"><input class="ak-input" type="search" name="q" value=q maxlength="1200" data-live-search="" /></Field>
+            <button type="submit" class="ak-button" data-variant="outline" data-filter-submit="">"Search"</button>
+        </form></Section>
+        <section class="ak-section" id="mined-results">
             <div class="section-heading"><p>"Encounters count exact subtitle tokens from later completed watches of other titles."</p></div>
-            {empty.then(|| view! { <p class="empty">"No mined words match this search."</p> })}
-            <div class="table-wrap"><table><thead><tr><th>"Term"</th><th>"Source"</th><th>"Later occurrences"</th><th>"Other titles"</th></tr></thead>
-            <tbody>{rows}</tbody></table></div>
+            {empty.then(|| view! { <EmptyState title="No mined words match this search." /> })}
+            <Table label="Mined words" head=|| view! {
+                <tr><th scope="col">"Term"</th><th scope="col">"Source"</th><th scope="col">"Later occurrences"</th><th scope="col">"Other titles"</th></tr>
+            }>
+                {rows}
+            </Table>
             <nav class="pagination" aria-label="Mined word pages">
-                {previous.map(|url| view! { <a class="button" href=url>"Previous"</a> })}
-                {next.map(|url| view! { <a class="button" href=url>"Next"</a> })}
+                {previous.map(|url| view! { <a class="ak-button" data-variant="outline" href=url>"Previous"</a> })}
+                {next.map(|url| view! { <a class="ak-button" data-variant="outline" href=url>"Next"</a> })}
             </nav>
         </section>
     };

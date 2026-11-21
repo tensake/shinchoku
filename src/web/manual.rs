@@ -1,3 +1,6 @@
+use aikyatchi::{
+    Button, ButtonType, ButtonVariant, Field, Notice, PickerItem, SegmentedPicker, Tone,
+};
 use chrono::{NaiveDateTime, Utc};
 use leptos::prelude::*;
 use rust_decimal::Decimal;
@@ -42,7 +45,7 @@ impl ManualEntry {
             language: user.language.clone(),
             occurred_at: Utc::now().format("%Y-%m-%dT%H:%M").to_string(),
             note: String::new(),
-            mode: EntryMode::Checkpoint,
+            mode: EntryMode::Addition,
         }
     }
 
@@ -82,36 +85,40 @@ pub fn form(
     message: Option<&str>,
 ) -> impl IntoView + use<> {
     let options = metric_picker(metrics, &entry.metric);
-    let is_checkpoint = entry.mode == EntryMode::Checkpoint;
+    let mode = if entry.mode == EntryMode::Checkpoint {
+        "checkpoint"
+    } else {
+        "addition"
+    };
     view! {
-        <section id="add-entry" class="manual-entry panel padded" aria-labelledby="manual-entry-heading">
+        <section id="add-entry" class="ak-section manual-entry" aria-labelledby="manual-entry-heading">
             <header class="manual-entry-heading">
                 <h3 id="manual-entry-heading">"Add a learning entry"</h3>
                 <a href="#entries">"Browse entries"</a>
             </header>
             <p class="muted">"Record a count, duration, or percentage snapshot for any of your metrics."</p>
-            {message.map(|message| view! { <p class="notice error" role="alert">{message.to_owned()}</p> })}
-            <form class="stack entry-form" method="post" action="/entries">
+            {message.map(str::to_owned).map(|message| view! { <Notice tone=Tone::Danger>{message}</Notice> })}
+            <form class="ak-stack entry-form" method="post" action="/entries">
                 <input type="hidden" name="request_id" value=entry.request_id.to_string() />
                 {options}
                 <div class="entry-fields">
-                <label>"Amount"<input name="amount" type="number" step="any" min="0" required value=entry.amount /></label>
-                <label>"Date and time (UTC)"<input name="occurred_at" type="datetime-local" min="1970-01-01T00:00"
-                    max="9999-12-31T23:59" required value=entry.occurred_at /></label>
+                <Field label="Amount"><input class="ak-input" name="amount" type="number" step="any" min="0" required value=entry.amount /></Field>
+                <Field label="Date and time (UTC)"><input class="ak-input" name="occurred_at" type="datetime-local" min="1970-01-01T00:00"
+                    max="9999-12-31T23:59" required value=entry.occurred_at /></Field>
                 </div>
-                <fieldset class="entry-picker"><legend>"Entry type"</legend>
-                    <div class="entry-kinds">
-                        <label><input type="radio" name="mode" value="checkpoint" checked=is_checkpoint />"Set total"</label>
-                        <label><input type="radio" name="mode" value="addition" checked=!is_checkpoint />"Add activity"</label>
-                    </div>
+                <div class="entry-mode">
+                    <SegmentedPicker name="mode" label="Entry type" show_label=true selected=mode items=vec![
+                        PickerItem::new("checkpoint", "Set total"),
+                        PickerItem::new("addition", "Add activity"),
+                    ] />
                     <small>"Set total records a checkpoint. Add activity increases the total. Percentage metrics always record snapshots."</small>
-                </fieldset>
+                </div>
                 <details class="entry-details">
                     <summary>"Language and note"</summary>
-                    <label>"Language tag"<input name="language" maxlength="35" value=entry.language required /></label>
-                    <label>"Note (optional)"<textarea name="note" maxlength="500" rows="2">{entry.note}</textarea></label>
+                    <Field label="Language tag"><input class="ak-input" name="language" maxlength="35" value=entry.language required /></Field>
+                    <Field label="Note (optional)"><textarea class="ak-input" name="note" maxlength="500" rows="2">{entry.note}</textarea></Field>
                 </details>
-                <button class="button primary" type="submit">{icon("plus")}"Add entry"</button>
+                <Button kind=ButtonType::Submit variant=ButtonVariant::Primary>{icon("plus")}"Add entry"</Button>
             </form>
         </section>
     }

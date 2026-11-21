@@ -1,3 +1,6 @@
+use aikyatchi::{
+    Button, ButtonType, ButtonVariant, Field, Markdown, NavItem, NavList, Notice, Section, Tone,
+};
 mod charts;
 mod components;
 mod data;
@@ -8,15 +11,20 @@ mod leaderboard;
 mod manual;
 mod private_logs;
 mod settings;
+mod styles;
 mod telemetry;
 
-use std::net::SocketAddr;
+use std::{
+    future::{Future, poll_fn},
+    net::SocketAddr,
+};
 
 use axum::{
     Form, Router,
-    extract::{ConnectInfo, Path, State},
+    extract::{ConnectInfo, Path, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
-    response::{Html, IntoResponse, Redirect, Response},
+    middleware::{Next, from_fn},
+    response::{IntoResponse, Redirect, Response},
     routing::{get, post},
 };
 use leptos::prelude::*;
@@ -30,6 +38,7 @@ use crate::{
     learning::{self, Filter},
 };
 use components::{frame, heading, icon, totals_table, wordmark};
+use styles::Page;
 
 pub fn routes() -> Router<App> {
     Router::new()
@@ -155,20 +164,20 @@ pub fn routes() -> Router<App> {
             }),
         )
         .route(
-            "/assets/charts.js",
+            "/assets/aikyatchi.js",
             get(|| async {
                 (
                     [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../assets/charts.js"),
+                    aikyatchi::BROWSER_MODULE,
                 )
             }),
         )
         .route(
-            "/assets/vendor/chart.umd.min.js",
+            "/assets/aikyatchi.css",
             get(|| async {
                 (
-                    [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-                    include_str!("../assets/vendor/chart.umd.min.js"),
+                    [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
+                    aikyatchi::STYLESHEET,
                 )
             }),
         )
@@ -200,6 +209,18 @@ pub fn routes() -> Router<App> {
             }),
         )
         .fallback(|| async { UiError::from(Error::missing()) })
+        .layer(from_fn(render_scope))
+}
+
+async fn render_scope(request: Request, next: Next) -> Response {
+    // Rendering creates arena-backed signals before and during HTML generation.
+    // Enter the same owner on each poll so those signals are released with the response.
+    let owner = Owner::new();
+    if request.headers().contains_key("x-shinchoku-fragment") {
+        owner.with(|| provide_context(styles::Fragment));
+    }
+    let mut response = std::pin::pin!(next.run(request));
+    poll_fn(|context| owner.with(|| response.as_mut().poll(context))).await
 }
 
 pub struct UiError(Error);
@@ -215,12 +236,13 @@ impl IntoResponse for UiError {
     fn into_response(self) -> Response {
         let error = self.0;
         let title = error.status.canonical_reason().unwrap_or("Request failed");
+        let message = error.message.clone();
         let content = view! {
-            <main class="login-shell"><section class="panel login-panel">
+            <main class="login-shell"><Section class="login-panel">
                 <h1>{title}</h1>
-                <p>{error.message.clone()}</p>
-                <a class="button" href="/">"Return to dashboard"</a>
-            </section></main>
+                <p>{message}</p>
+                <a class="ak-button" data-variant="outline" href="/">"Return to dashboard"</a>
+            </Section></main>
         };
         let mut response = (error.status, frame(title, "dark", content)).into_response();
         error.apply_retry_header(&mut response);
@@ -248,23 +270,23 @@ fn with_cookie(response: impl IntoResponse, cookie: String) -> UiResult<Response
     Ok(response)
 }
 
-fn login_page(message: Option<String>, changed: bool) -> Html<String> {
+fn login_page(message: Option<String>, changed: bool) -> Page {
     let body = view! {
         <main class="login-shell">
-            <section class="panel login-panel">
+            <Section class="login-panel">
                 <div class="login-brand">{wordmark()}<span>"Shinchoku"</span></div>
                 <header><h1>"Sign in"</h1><p>"Track your language learning progress."</p></header>
-                {changed.then(|| view! { <p class="notice" role="status">"Password updated. Sign in with your new password."</p> })}
-                {message.map(|message| view! { <p class="notice error" role="alert">{message}</p> })}
-                <form id="login-form" class="stack form" action="/login" method="post">
-                    <label>"Username"<input name="username" autocomplete="username" maxlength="40" required /></label>
-                    <label>"Password"<input id="login-password" type="password" autocomplete="current-password" maxlength="1024" required /></label>
-                    <button class="button primary" type="submit">"Sign in"{icon("arrow-right")}</button>
+                {changed.then(|| view! { <Notice tone=Tone::Success announce=true>"Password updated. Sign in with your new password."</Notice> })}
+                {message.map(|message| view! { <Notice tone=Tone::Danger>{message}</Notice> })}
+                <form id="login-form" class="ak-stack form" action="/login" method="post">
+                    <Field label="Username"><input class="ak-input" name="username" autocomplete="username" maxlength="40" required /></Field>
+                    <Field label="Password"><input class="ak-input" id="login-password" type="password" autocomplete="current-password" maxlength="1024" required /></Field>
+                    <Button kind=ButtonType::Submit variant=ButtonVariant::Primary>"Sign in"{icon("arrow-right")}</Button>
                 </form>
                 <p id="login-status" role="alert"></p>
                 <noscript>"Enable JavaScript to sign in."</noscript>
                 <a class="login-docs" href="/docs">"Documentation"</a>
-            </section>
+            </Section>
         </main>
     };
     frame("Sign in", "dark", body)
@@ -346,7 +368,7 @@ async fn sign_out(State(app): State<App>, headers: HeaderMap) -> UiResult<Respon
     with_cookie(Redirect::to("/login"), auth::expired_cookie(&app))
 }
 
-async fn shared(State(app): State<App>, Path(id): Path<Uuid>) -> UiResult<Html<String>> {
+async fn shared(State(app): State<App>, Path(id): Path<Uuid>) -> UiResult<Page> {
     let profile = api::shared_profile(&app, id).await?;
     let totals = learning::totals(
         &app.db,
@@ -361,7 +383,7 @@ async fn shared(State(app): State<App>, Path(id): Path<Uuid>) -> UiResult<Html<S
     let body = view! {
         <main class="standalone">
             {heading(&title, &format!("Public totals for {}", profile.language))}
-            <section class="panel">{totals_table(totals)}</section>
+            <Section>{totals_table(totals)}</Section>
         </main>
     };
     Ok(frame(&title, &profile.theme, body))
@@ -378,21 +400,19 @@ const DOCS: &[(&str, &str, &str)] = &[
     ("server", "Server setup", include_str!("../docs/server.md")),
 ];
 
-async fn docs(Web(identity): Web, Path(page): Path<String>) -> UiResult<Html<String>> {
+async fn docs(Web(identity): Web, Path(page): Path<String>) -> UiResult<Page> {
     let (_, title, source) = DOCS
         .iter()
         .find(|(key, _, _)| *key == page)
         .ok_or_else(Error::missing)?;
-    let mut contents = String::new();
-    let parser = pulldown_cmark::Parser::new_ext(source, pulldown_cmark::Options::ENABLE_TABLES);
-    pulldown_cmark::html::push_html(&mut contents, parser);
-    let navigation = DOCS.iter().map(|(key, label, _)| view! {
-        <a href=format!("/docs/{key}") aria-current=(*key == page).then_some("page")>{*label}</a>
-    }).collect_view();
+    let navigation = DOCS
+        .iter()
+        .map(|&(key, label, _)| NavItem::new(key, label, format!("/docs/{key}")))
+        .collect();
     let contents = view! {
         <div class="docs-layout">
-            <nav class="settings-tabs docs-nav" data-nav-indicator="docs" aria-label="Documentation pages">{navigation}</nav>
-            <article class="panel prose" inner_html=contents></article>
+            <NavList items=navigation current=page label="Documentation pages" class="docs-picker" />
+            <section class="ak-section documentation"><Markdown source=*source /></section>
         </div>
     };
     Ok(

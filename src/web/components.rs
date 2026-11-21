@@ -1,15 +1,22 @@
-use axum::response::Html;
+use aikyatchi::{
+    Button, ButtonType, ButtonVariant, EmptyState, Link, LogOptions, NavItem, NavList, Table,
+    ThemeId, UnderlineNav,
+};
+
 use leptos::prelude::*;
 use rust_decimal::Decimal;
+
+use super::styles::Page;
 
 use crate::{
     auth::Profile,
     learning::{Event, Total},
 };
 
-pub fn frame(title: &str, theme: &str, body: impl IntoView) -> Html<String> {
+pub fn frame(title: &str, theme: &str, body: impl IntoView) -> Page {
+    let theme_id = theme.parse::<ThemeId>().unwrap_or_default();
     let page = view! {
-        <html lang="en" data-theme=theme.to_owned()>
+        <html lang="en" class="ak-ui" data-ak-theme=theme_id.key()>
             <head>
                 <meta charset="utf-8" />
                 <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -20,14 +27,16 @@ pub fn frame(title: &str, theme: &str, body: impl IntoView) -> Html<String> {
                 } />
                 <title>{format!("{title} | Shinchoku")}</title>
                 <link rel="icon" type="image/svg+xml" href="/assets/favicon.svg" />
+                <link rel="stylesheet" href="/assets/aikyatchi.css" />
                 <link rel="stylesheet" href="/assets/style.css" />
+                <script type="module" src="/assets/aikyatchi.js"></script>
                 <script src="/assets/ui.js"></script>
                 <script defer src="/assets/log-credentials.js"></script>
             </head>
             <body>{body}</body>
         </html>
     };
-    Html(format!("<!doctype html>{}", page.to_html()))
+    Page(format!("<!doctype html>{}", page.to_html()))
 }
 
 pub fn icon(name: &'static str) -> impl IntoView {
@@ -39,62 +48,59 @@ pub fn icon(name: &'static str) -> impl IntoView {
     }
 }
 
-fn nav_link(
-    path: &'static str,
-    symbol: &'static str,
-    label: &'static str,
-    active: bool,
-) -> impl IntoView {
-    view! {
-        <a href=path aria-label=label aria-current=active.then_some("page") title=label>
-            {icon(symbol)}<span>{label}</span>
-        </a>
-    }
-}
-
 pub fn wordmark() -> impl IntoView {
     view! { <strong class="wordmark" lang="ja" aria-hidden="true">"進捗"</strong> }
 }
 
-pub fn shell(user: &Profile, page: &str, title: &str, content: impl IntoView) -> Html<String> {
+pub fn shell(user: &Profile, page: &str, title: &str, content: impl IntoView) -> Page {
+    let mut navigation = vec![
+        NavItem::new("dashboard", "Dashboard", "/")
+            .with_icon(|| icon("layout-dashboard").into_any()),
+        NavItem::new("data", "Learning data", "/data").with_icon(|| icon("list").into_any()),
+        NavItem::new("entries", "Entries", "/entries").with_icon(|| icon("square-pen").into_any()),
+        NavItem::new("leaderboard", "Leaderboard", "/leaderboard")
+            .with_icon(|| icon("trophy").into_any()),
+        NavItem::new("telemetry", "Telemetry", "/telemetry")
+            .with_icon(|| icon("activity").into_any()),
+        NavItem::new("settings", "Settings", "/settings/profile")
+            .with_icon(|| icon("settings").into_any()),
+    ];
+    if user.is_admin {
+        navigation.push(
+            NavItem::new("admin", "Administration", "/admin")
+                .with_icon(|| icon("users").into_any()),
+        );
+    }
+    let display_name = user.display_name.clone();
+    let help = NavItem::new("docs", "Documentation", "/docs/usage")
+        .with_icon(|| icon("book-open").into_any());
     let body = view! {
         <a class="skip-link" href="#content">"Skip to content"</a>
         <aside class="sidebar" id="sidebar" aria-label="Sidebar">
             <a class="brand" href="/" aria-label="Shinchoku" title="Shinchoku">{wordmark()}<span>"Shinchoku"</span></a>
-            <nav class="nav" data-nav-indicator="main" aria-label="Main navigation">
-                {nav_link("/", "layout-dashboard", "Dashboard", page == "dashboard")}
-                {nav_link("/data", "list", "Learning data", page == "data")}
-                {nav_link("/entries", "square-pen", "Entries", page == "entries")}
-                {nav_link("/leaderboard", "trophy", "Leaderboard", page == "leaderboard")}
-                {nav_link("/telemetry", "activity", "Telemetry", page == "telemetry")}
-                {nav_link("/settings/profile", "settings", "Settings", page == "settings")}
-                {user.is_admin.then(|| nav_link("/admin", "users", "Administration", page == "admin"))}
-            </nav>
-            <div class="sidebar-footer" data-nav-indicator="help">
-                <nav class="nav" aria-label="Help">
-                    {nav_link("/docs/usage", "book-open", "Documentation", page == "docs")}
-                </nav>
+            <NavList items=navigation current=page.to_owned() label="Main navigation" />
+            <div class="sidebar-footer">
+                <NavList items=vec![help] current=page.to_owned() label="Help" />
                 <form method="post" action="/logout">
-                    <button type="submit" aria-label="Sign out" title="Sign out">{icon("log-out")}<span>"Sign out"</span></button>
+                    <Button kind=ButtonType::Submit variant=ButtonVariant::Ghost class="sign-out"
+                        icon=|| view! { {icon("log-out")} }><span>"Sign out"</span></Button>
                 </form>
-
             </div>
         </aside>
         <div class="workspace">
             <header class="topbar">
                 <div class="topbar-location">
-                    <button type="button" class="button icon-button sidebar-toggle"
+                    <button type="button" class="ak-button sidebar-toggle" data-variant="ghost" data-icon-only=""
                         aria-controls="sidebar" aria-expanded="false" aria-label="Toggle sidebar" title="Toggle sidebar">
                         {icon("panel-left")}
                     </button>
                     <span class="topbar-title">{title.to_owned()}</span>
                 </div>
-                <a class="account-link" href="/settings/profile" title="Profile settings">
-                    {icon("user-round")}<span>{user.display_name.clone()}</span>
-                </a>
+                <Link class="account-link" href="/settings/profile">
+                    {icon("user-round")}<span>{display_name}</span>
+                </Link>
             </header>
-            <main class="content" id="content" tabindex="-1"
-                data-reveal-content=matches!(page, "dashboard" | "data").then_some("")>{content}</main>
+            <main class="content" id="content" tabindex="-1">{content}</main>
             <p id="filter-status" class="filter-status" role="status"></p>
         </div>
     };
@@ -137,16 +143,17 @@ pub fn totals_table(totals: Vec<Total>) -> impl IntoView {
         <tr><th scope="row">{metric.label}</th><td><code>{metric.key}</code></td><td>{amount(metric.value, &metric.unit)}</td><td>{metric.events}</td></tr>
     }).collect_view();
     view! {
-        <div class="table-wrap"><table>
-            <thead><tr><th>"Metric"</th><th>"API key"</th><th>"Total"</th><th>"Events"</th></tr></thead>
-            <tbody>{rows}</tbody>
-        </table></div>
+        <Table label="Metric totals" head=|| view! {
+            <tr><th scope="col">"Metric"</th><th scope="col">"API key"</th><th scope="col">"Total"</th><th scope="col">"Events"</th></tr>
+        }>
+            {rows}
+        </Table>
     }
 }
 
 pub fn event_table(events: Vec<Event>, totals: &[Total]) -> impl IntoView + use<> {
     if events.is_empty() {
-        return view! { <p class="empty">"No learning events match this view."</p> }.into_any();
+        return view! { <EmptyState title="No learning events match this view." /> }.into_any();
     }
     let rows = events
         .into_iter()
@@ -163,21 +170,36 @@ pub fn event_table(events: Vec<Event>, totals: &[Total]) -> impl IntoView + use<
         })
         .collect_view();
     view! {
-        <div class="table-wrap"><table>
-            <thead><tr><th>"Metric"</th><th>"Amount"</th><th>"Source"</th><th>"Language"</th><th>"Time (UTC)"</th></tr></thead>
-            <tbody>{rows}</tbody>
-        </table></div>
+        <Table label="Learning events" head=|| view! {
+            <tr><th scope="col">"Metric"</th><th scope="col">"Amount"</th><th scope="col">"Source"</th><th scope="col">"Language"</th><th scope="col">"Time (UTC)"</th></tr>
+        }>
+            {rows}
+        </Table>
     }.into_any()
 }
 
+#[component]
+pub fn AnimatedResults(#[prop(into)] id: String, children: Children) -> impl IntoView {
+    // The library can animate any mounted log container using these hooks.
+    view! {
+        <div id=id class="ak-log" data-ak-log=LogOptions::default().animation_ms.to_string()>
+            <div data-ak-log-content="">{children()}</div>
+        </div>
+    }
+}
+
 pub fn report_tabs(active: &str) -> impl IntoView + use<> {
-    let links = [
-        ("/telemetry", "Activity", "activity"),
-        ("/telemetry/immersion", "Anime immersion", "chart-line"),
-        ("/telemetry/mined", "Mined words", "book-open"),
-    ]
-    .into_iter()
-    .map(|(href, label, symbol)| nav_link(href, symbol, label, href == active))
-    .collect_view();
-    view! { <nav class="report-tabs" data-nav-indicator="telemetry" aria-label="Telemetry reports">{links}</nav> }
+    let links = vec![
+        NavItem::new("/telemetry", "Activity", "/telemetry")
+            .with_icon(|| icon("activity").into_any()),
+        NavItem::new(
+            "/telemetry/immersion",
+            "Anime immersion",
+            "/telemetry/immersion",
+        )
+        .with_icon(|| icon("chart-line").into_any()),
+        NavItem::new("/telemetry/mined", "Mined words", "/telemetry/mined")
+            .with_icon(|| icon("book-open").into_any()),
+    ];
+    view! { <UnderlineNav items=links current=active.to_owned() label="Telemetry reports" /> }
 }
