@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use crate::{
     error::Result,
-    learning::{self, Filter, SeriesMode},
+    learning::{self, Checkpoint, Filter, Point, SeriesMode},
 };
 
 #[derive(Clone, Copy)]
@@ -50,6 +50,35 @@ fn forecast_date(today: NaiveDate, days: Option<u64>) -> String {
     }
 }
 
+fn daily_pace(days: &[&Point], checkpoints: &[Checkpoint]) -> Decimal {
+    let Some(first) = days
+        .iter()
+        .position(|p| p.value.is_some_and(|n| !n.is_zero()))
+    else {
+        return Decimal::ZERO;
+    };
+    let is_checkpoint = checkpoints
+        .iter()
+        .any(|checkpoint| checkpoint.date == days[first].date);
+    let observations = if is_checkpoint {
+        &days[first + 1..]
+    } else {
+        &days[first..]
+    };
+    if observations.len() < 14
+        || !observations
+            .iter()
+            .any(|point| point.value.is_some_and(|v| v > Decimal::ZERO))
+    {
+        return Decimal::ZERO;
+    }
+    observations
+        .iter()
+        .filter_map(|point| point.value)
+        .sum::<Decimal>()
+        / Decimal::from(observations.len())
+}
+
 async fn pace(db: &PgPool, user: Uuid, language: &str, metric: &str) -> Result<Pace> {
     let today = Utc::now().date_naive();
     let from = today
@@ -76,25 +105,7 @@ async fn pace(db: &PgPool, user: Uuid, language: &str, metric: &str) -> Result<P
         .iter()
         .filter(|point| point.date < today)
         .collect::<Vec<_>>();
-    let first = days
-        .iter()
-        .position(|p| p.value.is_some_and(|n| !n.is_zero()));
-    let per_day = first.map_or(Decimal::ZERO, |first| {
-        // Use the first changed day as the baseline. A starting total may be an opening import.
-        let observations = &days[first + 1..];
-        if observations.len() < 14
-            || !observations
-                .iter()
-                .any(|point| point.value.is_some_and(|v| v > Decimal::ZERO))
-        {
-            return Decimal::ZERO;
-        }
-        observations
-            .iter()
-            .filter_map(|point| point.value)
-            .sum::<Decimal>()
-            / Decimal::from(observations.len())
-    });
+    let per_day = daily_pace(&days, &history.checkpoints);
     Ok(Pace {
         current,
         per_day,
@@ -209,5 +220,27 @@ mod tests {
             .estimate(15.into()),
             "More history needed"
         );
+    }
+
+    #[test]
+    fn pace_starts_at_first_review_day_and_skips_opening_checkpoint() {
+        let start = NaiveDate::from_ymd_opt(2026, 10, 1).unwrap();
+        let mut points = (0..20)
+            .map(|offset| Point {
+                date: start.checked_add_days(Days::new(offset)).unwrap(),
+                value: Some(if offset < 6 { 0.into() } else { 10.into() }),
+            })
+            .collect::<Vec<_>>();
+        let refs = points.iter().collect::<Vec<_>>();
+        assert_eq!(daily_pace(&refs, &[]), Decimal::from(10));
+
+        points[5].value = Some(500.into());
+        let checkpoint = Checkpoint {
+            date: points[5].date,
+            amount: 500.into(),
+            language: "ja".into(),
+        };
+        let refs = points.iter().collect::<Vec<_>>();
+        assert_eq!(daily_pace(&refs, &[checkpoint]), Decimal::from(10));
     }
 }

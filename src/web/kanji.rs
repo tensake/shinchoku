@@ -50,6 +50,7 @@ pub fn grid(mut intervals: Intervals, private: bool) -> impl IntoView {
     }).collect_view();
     let known_rate = format!("{:.1}%", 100.0 * known as f64 / total as f64);
     let stats = [
+        ("Known kanji", (known + extras).to_string()),
         ("Jōyō coverage", format!("{known}/{total} ({known_rate})")),
         (
             "Mature Jōyō",
