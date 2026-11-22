@@ -2,7 +2,7 @@ use aikyatchi::{ChartAnnotation, ChartAxis, ChartOptions, ChartPoint, LineChart,
 use leptos::prelude::*;
 use rust_decimal::prelude::ToPrimitive;
 
-use crate::learning::Series;
+use crate::learning::{Point, Series};
 
 use super::components::amount;
 
@@ -43,10 +43,30 @@ pub fn activity(series: Series) -> impl IntoView {
     view! { <LineChart label=format!("Daily changes in {}", series.metric.label) points=points options=options /> }
 }
 
+fn active_history_slice(points: &[Point]) -> &[Point] {
+    let start = points
+        .iter()
+        .position(|point| point.value.is_some_and(|value| !value.is_zero()))
+        .map(|index| {
+            if index > 0 && index + 1 == points.len() {
+                index - 1
+            } else {
+                index
+            }
+        })
+        .unwrap_or(0);
+    &points[start..]
+}
+
 pub fn history(series: Series) -> impl IntoView {
-    let mut checkpoints = series.checkpoints.iter().peekable();
-    let points = series
-        .points
+    let visible = active_history_slice(&series.points);
+    let first_date = visible.first().map(|point| point.date);
+    let mut checkpoints = series
+        .checkpoints
+        .iter()
+        .skip_while(|checkpoint| first_date.is_some_and(|date| checkpoint.date < date))
+        .peekable();
+    let points = visible
         .iter()
         .map(|point| {
             let mut entry = ChartPoint::new(
@@ -87,5 +107,45 @@ pub fn history(series: Series) -> impl IntoView {
     view! {
         <LineChart label=format!("{} over time", series.metric.label)
             points=points options=options description=description.unwrap_or_default() />
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::NaiveDate;
+    use rust_decimal::Decimal;
+
+    use super::*;
+
+    fn point(day: u32, value: Option<i64>) -> Point {
+        Point {
+            date: NaiveDate::from_ymd_opt(2026, 11, day).unwrap(),
+            value: value.map(Decimal::from),
+        }
+    }
+
+    #[test]
+    fn trims_leading_pre_activity_zeros_without_hiding_active_history() {
+        let points = vec![
+            point(1, Some(0)),
+            point(2, Some(0)),
+            point(3, Some(20)),
+            point(4, Some(20)),
+            point(5, Some(35)),
+        ];
+        let trimmed = active_history_slice(&points);
+        assert_eq!(trimmed.len(), 3);
+        assert_eq!(trimmed[0].date, NaiveDate::from_ymd_opt(2026, 11, 3).unwrap());
+
+        let single_last = vec![point(1, Some(0)), point(2, Some(0)), point(3, Some(10))];
+        let trimmed_last = active_history_slice(&single_last);
+        assert_eq!(trimmed_last.len(), 2);
+        assert_eq!(
+            trimmed_last[0].date,
+            NaiveDate::from_ymd_opt(2026, 11, 2).unwrap()
+        );
+
+        let all_zero = vec![point(1, Some(0)), point(2, Some(0))];
+        assert_eq!(active_history_slice(&all_zero).len(), 2);
     }
 }
