@@ -2348,3 +2348,215 @@ async fn self_service_deletion_and_atomic_anki_reconciliation(db: PgPool) {
         .unwrap();
     assert_eq!(accounts, 1);
 }
+
+#[sqlx::test(migrations = false)]
+async fn watch_together_uses_accounts_and_shares_the_registry_across_mounts(db: PgPool) {
+    let app = app(db).await;
+    let rooms = "/api/v1/atsumaru/rooms";
+    let legacy_rooms = "/atsumaru/api/rooms";
+
+    expect(
+        api(&app, Method::GET, "/atsumaru/api/health", None, None).await,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    expect(
+        api(&app, Method::GET, rooms, Some(("admin", RECOVERY)), None).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    create(&app, INITIAL.0, INITIAL.1).await;
+    expect(
+        api(&app, Method::GET, rooms, Some(INITIAL), None).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    change(&app, INITIAL, LEARNER.1).await;
+
+    let create_room = json!({
+        "host_client_id": "host",
+        "host_name": "Host",
+        "torrent_title": "Episode",
+        "magnet_or_url": "magnet:?xt=urn:btih:episode",
+        "info_hash": "episode",
+        "file_id": 0,
+        "file_name": "episode.mkv",
+        "position_sec": 100,
+        "is_playing": true,
+        "use_pin": true
+    });
+    let created = json_body(
+        api(
+            &app,
+            Method::POST,
+            rooms,
+            Some(ADMIN),
+            Some(create_room.clone()),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    let id = created["room_id"].as_str().unwrap();
+    let path = format!("{legacy_rooms}/{id}");
+    let join = format!("{path}/join");
+    let sync = format!("{path}/sync");
+    let mined = format!("{path}/mined");
+    let rooms_list = json_body(
+        api(&app, Method::GET, legacy_rooms, Some(LEARNER), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(rooms_list[0]["room_id"], id);
+    assert_eq!(rooms_list[0]["has_pin"], true);
+    assert!(rooms_list[0].get("pin_code").is_none());
+
+    let mut update = create_room.clone();
+    update["room_id"] = json!(id);
+    expect(
+        api(&app, Method::POST, rooms, Some(LEARNER), Some(update)).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    expect(
+        api(&app, Method::DELETE, &path, Some(LEARNER), None).await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    expect(
+        api(
+            &app,
+            Method::POST,
+            &join,
+            Some(LEARNER),
+            Some(json!({"client_id": "guest"})),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    let guest_sync =
+        json!({"client_id": "guest", "position_sec": 90, "duration_sec": 120, "is_playing": true});
+    expect(
+        api(
+            &app,
+            Method::POST,
+            &sync,
+            Some(LEARNER),
+            Some(guest_sync.clone()),
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    expect(
+        api(
+            &app,
+            Method::POST,
+            &join,
+            Some(LEARNER),
+            Some(json!({"client_id": "host", "pin_code": created["pin_code"]})),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let joined = json_body(
+        api(
+            &app,
+            Method::POST,
+            &join,
+            Some(LEARNER),
+            Some(json!({"client_id": "guest", "pin_code": created["pin_code"]})),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(joined["participant_count"], 2);
+
+    let screenshot = "abcd".repeat(40_000);
+    let card = json!({
+        "client_id": "host",
+        "card": {"word": "日本語", "sentence": "日本語を読む。", "screenshot_base64": screenshot}
+    });
+    expect(
+        api(
+            &app,
+            Method::POST,
+            &mined,
+            Some(LEARNER),
+            Some(card.clone()),
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    expect(
+        api(&app, Method::POST, &mined, Some(ADMIN), Some(card)).await,
+        StatusCode::OK,
+    )
+    .await;
+    let heartbeat = json_body(
+        api(&app, Method::POST, &sync, Some(LEARNER), Some(guest_sync)).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(heartbeat["participant_count"], 2);
+    assert!(heartbeat["recommended_playback_rate"].as_f64().unwrap() > 1.0);
+    assert_eq!(
+        heartbeat["new_mined_events"][0]["card"]["screenshot_base64"],
+        screenshot
+    );
+
+    change(&app, LEARNER, "rotated learner password").await;
+    expect(
+        api(&app, Method::GET, legacy_rooms, Some(LEARNER), None).await,
+        StatusCode::UNAUTHORIZED,
+    )
+    .await;
+    let rotated = (LEARNER.0, "rotated learner password");
+    expect(
+        api(
+            &app,
+            Method::DELETE,
+            &format!("{path}?client_id=host"),
+            Some(rotated),
+            None,
+        )
+        .await,
+        StatusCode::FORBIDDEN,
+    )
+    .await;
+    expect(
+        api(
+            &app,
+            Method::DELETE,
+            &format!("{path}?client_id=guest"),
+            Some(rotated),
+            None,
+        )
+        .await,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    expect(
+        api(&app, Method::DELETE, &path, Some(ADMIN), None).await,
+        StatusCode::NO_CONTENT,
+    )
+    .await;
+    let health = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/atsumaru/health",
+            Some(ADMIN),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(health["active_rooms"], 0);
+}

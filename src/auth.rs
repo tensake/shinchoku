@@ -93,17 +93,22 @@ impl FromRequestParts<App> for Basic {
     type Rejection = Error;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self> {
-        if !parts.method.is_safe() {
-            check_origin(app, &parts.headers, false)?;
-        }
-        let (username, password) = parse_basic(&parts.headers).ok_or_else(Error::unauthorized)?;
-        let ip = request_ip(
-            app,
-            &parts.headers,
-            parts.extensions.get::<ConnectInfo<SocketAddr>>(),
-        )?;
+        let (ip, username, password) = basic_credentials(app, parts)?;
         authenticate(app, ip, &username, password).await.map(Self)
     }
+}
+
+pub(crate) fn basic_credentials(app: &App, parts: &Parts) -> Result<(IpAddr, String, String)> {
+    if !parts.method.is_safe() {
+        check_origin(app, &parts.headers, false)?;
+    }
+    let (username, password) = parse_basic(&parts.headers).ok_or_else(Error::unauthorized)?;
+    let ip = request_ip(
+        app,
+        &parts.headers,
+        parts.extensions.get::<ConnectInfo<SocketAddr>>(),
+    )?;
+    Ok((ip, username, password))
 }
 
 impl FromRequestParts<App> for Web {
