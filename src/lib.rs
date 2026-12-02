@@ -13,6 +13,7 @@ mod progress;
 mod reports;
 mod schedules;
 mod telemetry;
+mod watch_together;
 mod web;
 
 use std::{
@@ -40,6 +41,7 @@ pub struct Config {
 #[derive(Clone)]
 pub struct App {
     db: PgPool,
+    watch_together: watch_together::WatchTogether,
     origin: Arc<str>,
     secure_cookie: bool,
     trusted_proxy: Option<IpAddr>,
@@ -101,6 +103,7 @@ pub async fn initialize(
     };
     let app = App {
         db,
+        watch_together: watch_together::WatchTogether::new()?,
         origin: origin.into(),
         secure_cookie,
         trusted_proxy: config.trusted_proxy,
@@ -113,8 +116,13 @@ pub async fn initialize(
 }
 
 pub fn router(app: App) -> Router {
+    let watch_together = watch_together::routes(&app);
     Router::new()
-        .nest("/api/v1", api::routes())
+        .nest(
+            "/api/v1",
+            api::routes().nest("/atsumaru", watch_together.clone()),
+        )
+        .nest("/atsumaru/api", watch_together)
         .route(
             "/api/japanese-progress",
             axum::routing::get(api::japanese_progress),
@@ -138,11 +146,13 @@ pub async fn serve(listener: tokio::net::TcpListener, app: App) -> std::io::Resu
         }
     });
     let scheduler = app.db.clone();
+    let watch_together = app.watch_together.clone();
     let scheduler_task = tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             interval.tick().await;
+            watch_together.prune();
             if let Err(error) = schedules::tick(&scheduler, chrono::Utc::now()).await {
                 tracing::warn!(%error, "Could not check for due metric schedules");
             }
