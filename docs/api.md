@@ -128,3 +128,5 @@ Shinchoku hosts Watch Together rooms for Miiru. Use HTTP Basic authentication wi
 Watch Together uses Shinchoku account authentication. Guests must join and supply the room PIN if enabled before syncing or sharing cards. A client ID identifies a participant within a room, and its Shinchoku account controls that participant.
 
 Rooms are shared among active accounts on the same instance, expire when idle, and are cleared when Shinchoku restarts. Route all Watch Together requests to the same Shinchoku process when running behind a proxy. Allow request bodies of up to 32 MiB on the mined-card routes if you want to support large media attachments.
+
+Each instance can host up to 64 active rooms, with up to 64 active participants per room including the host. Each room retains the newest mined-card events within a 200-event and 128 MiB cumulative payload limit.

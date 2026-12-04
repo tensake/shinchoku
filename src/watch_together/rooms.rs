@@ -22,7 +22,10 @@ use crate::{
 const ROOM_STALE_MS: u64 = 1_800_000;
 const PARTICIPANT_STALE_MS: u64 = 300_000;
 const PAUSE_ALERT_MS: u64 = 20_000;
+const MAX_ROOMS: usize = 64;
+const MAX_PARTICIPANTS_PER_ROOM: usize = 64;
 const MAX_MINED_EVENTS_PER_ROOM: usize = 200;
+const MAX_MINED_BYTES_PER_ROOM: usize = 128 * 1024 * 1024;
 
 const PIN_ALPHABET: &[u8] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 fn default_rate() -> f64 {
@@ -259,6 +262,12 @@ struct SharedMinedWordEvent {
     created_ms: u64,
 }
 
+#[derive(Debug, Clone)]
+struct StoredMinedEvent {
+    event: SharedMinedWordEvent,
+    bytes: usize,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct SyncRoomResponse {
     room_id: String,
@@ -323,7 +332,7 @@ struct RoomState {
     secondary_subtitle_offset_ms: i64,
     pin_code: Option<String>,
     participants: HashMap<String, ParticipantState>,
-    mined_events: Vec<SharedMinedWordEvent>,
+    mined_events: Vec<StoredMinedEvent>,
     next_event_id: u64,
     updated_ms: u64,
 }
@@ -451,6 +460,13 @@ impl RoomRegistry {
                     .map(|r| r.room_id.clone())
             });
 
+        if existing_id.is_none() && self.rooms.len() >= MAX_ROOMS {
+            return Err(Error::new(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "The room limit has been reached",
+            ));
+        }
+
         let room_id = existing_id.unwrap_or_else(|| {
             let mut id = format!("wt-{}", generate_pin_code().to_ascii_lowercase());
             while self.rooms.contains_key(&id) {
@@ -577,14 +593,16 @@ impl RoomRegistry {
         if req.client_id.trim().is_empty() {
             return Err(Error::bad("client_id is required"));
         }
-        if room
-            .participants
-            .get(&req.client_id)
-            .is_some_and(|p| p.owner != owner)
-        {
-            return Err(Error::conflict(
-                "This client ID is already in use in this room",
-            ));
+        match room.participants.get(&req.client_id) {
+            Some(participant) if participant.owner != owner => {
+                return Err(Error::conflict(
+                    "This client ID is already in use in this room",
+                ));
+            }
+            None if room.participants.len() >= MAX_PARTICIPANTS_PER_ROOM => {
+                return Err(Error::conflict("This room is full"));
+            }
+            _ => {}
         }
 
         if let Some(expected_pin) = &room.pin_code {
@@ -731,6 +749,7 @@ impl RoomRegistry {
         let new_mined_events = room
             .mined_events
             .iter()
+            .map(|stored| &stored.event)
             .filter(|ev| ev.event_id > req.last_event_id && ev.miner_client_id != req.client_id)
             .cloned()
             .collect();
@@ -769,6 +788,7 @@ impl RoomRegistry {
         &mut self,
         room_id: &str,
         req: ShareMinedWordRequest,
+        bytes: usize,
         owner: Uuid,
         now: u64,
     ) -> Result<SharedMinedWordEvent> {
@@ -791,8 +811,9 @@ impl RoomRegistry {
         let is_pos_beacon = req.card.word == "__wt_pos__";
         if is_pos_beacon {
             let cid = &req.client_id;
-            room.mined_events
-                .retain(|ev| !(ev.miner_client_id == *cid && ev.card.word == "__wt_pos__"));
+            room.mined_events.retain(|stored| {
+                !(stored.event.miner_client_id == *cid && stored.event.card.word == "__wt_pos__")
+            });
         }
 
         let event_id = room.next_event_id;
@@ -804,11 +825,23 @@ impl RoomRegistry {
             card: req.card,
             created_ms: now,
         };
-        room.mined_events.push(event.clone());
-        if room.mined_events.len() > MAX_MINED_EVENTS_PER_ROOM {
-            let excess = room.mined_events.len() - MAX_MINED_EVENTS_PER_ROOM;
-            room.mined_events.drain(0..excess);
-        }
+        room.mined_events.push(StoredMinedEvent {
+            event: event.clone(),
+            bytes,
+        });
+        let mut retained_bytes = 0;
+        let retained = room
+            .mined_events
+            .iter()
+            .rev()
+            .take(MAX_MINED_EVENTS_PER_ROOM)
+            .take_while(|stored| {
+                retained_bytes += stored.bytes;
+                retained_bytes <= MAX_MINED_BYTES_PER_ROOM
+            })
+            .count();
+        let excess = room.mined_events.len() - retained;
+        room.mined_events.drain(..excess);
         room.updated_ms = now;
         Ok(event)
     }
@@ -942,11 +975,18 @@ async fn share_mined(
     Path(room_id): Path<String>,
     Json(req): Json<ShareMinedWordRequest>,
 ) -> Result<Json<SharedMinedWordEvent>> {
+    let bytes = serde_json::to_vec(&req).map_err(Error::internal)?.len();
+    if bytes > MAX_MINED_BYTES_PER_ROOM {
+        return Err(Error::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "The mined card is too large",
+        ));
+    }
     app.watch_together
         .rooms
         .lock()
         .unwrap()
-        .push_mined_event(&room_id, req, owner, now_ms())
+        .push_mined_event(&room_id, req, bytes, owner, now_ms())
         .map(Json)
 }
 
@@ -968,4 +1008,89 @@ async fn leave_room(
         now_ms(),
     )?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn create_request(client_id: String) -> CreateRoomRequest {
+        serde_json::from_value(json!({
+            "host_client_id": client_id,
+            "torrent_title": "Episode",
+            "magnet_or_url": "magnet:example",
+            "info_hash": "example",
+            "file_id": 0,
+            "file_name": "episode.mkv"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn limits_new_rooms_and_participants_without_blocking_updates() {
+        let mut registry = RoomRegistry::default();
+        let host = Uuid::from_u128(1);
+        let guest = Uuid::from_u128(2);
+        for id in 0..64 {
+            registry
+                .create_or_update_room(create_request(format!("host-{id}")), host, 0)
+                .unwrap();
+        }
+        let error = registry
+            .create_or_update_room(create_request("extra".into()), host, 0)
+            .unwrap_err();
+        assert_eq!(error.status, StatusCode::SERVICE_UNAVAILABLE);
+        let room_id = registry
+            .create_or_update_room(create_request("host-0".into()), host, 0)
+            .unwrap()
+            .room_id;
+        assert_eq!(registry.rooms.len(), 64);
+
+        let join = |registry: &mut RoomRegistry, id: usize| {
+            registry.join_room(
+                &room_id,
+                JoinRoomRequest {
+                    client_id: format!("guest-{id}"),
+                    display_name: String::new(),
+                    pin_code: None,
+                },
+                guest,
+                0,
+            )
+        };
+        for id in 0..63 {
+            join(&mut registry, id).unwrap();
+        }
+        assert_eq!(join(&mut registry, 0).unwrap().participant_count, 64);
+        assert_eq!(
+            join(&mut registry, 63).unwrap_err().status,
+            StatusCode::CONFLICT
+        );
+    }
+
+    #[test]
+    fn mined_history_evicts_the_oldest_payloads_over_128_mib() {
+        let mut registry = RoomRegistry::default();
+        let host = Uuid::from_u128(1);
+        let room_id = registry
+            .create_or_update_room(create_request("host".into()), host, 0)
+            .unwrap()
+            .room_id;
+        let request: ShareMinedWordRequest = serde_json::from_value(json!({
+            "client_id": "host",
+            "card": { "word": "example", "sentence": "An example." }
+        }))
+        .unwrap();
+
+        for _ in 0..5 {
+            registry
+                .push_mined_event(&room_id, request.clone(), 32 * 1024 * 1024, host, 0)
+                .unwrap();
+        }
+        let retained = &registry.rooms[&room_id].mined_events;
+        assert_eq!(retained.len(), 4);
+        assert_eq!(retained[0].event.event_id, 2);
+        assert_eq!(retained[3].event.event_id, 5);
+    }
 }
