@@ -5,7 +5,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use atsumaru::{AccountId, Embedded};
 use axum::{
     Router,
     extract::{Request, State},
@@ -21,6 +20,8 @@ use crate::{
     error::{Error, Result},
 };
 
+mod rooms;
+
 const MAX_VERIFIED_CREDENTIALS: usize = 256;
 const CREDENTIAL_TTL: Duration = Duration::from_secs(300);
 
@@ -35,7 +36,7 @@ struct Verified {
 
 #[derive(Clone)]
 pub(crate) struct WatchTogether {
-    rooms: Embedded,
+    rooms: Arc<Mutex<rooms::RoomRegistry>>,
     cache_key: [u8; 32],
     verified: Arc<Mutex<HashMap<CacheKey, Verified>>>,
 }
@@ -45,14 +46,14 @@ impl WatchTogether {
         let mut cache_key = [0; 32];
         getrandom::fill(&mut cache_key).map_err(Error::internal)?;
         Ok(Self {
-            rooms: Embedded::default(),
+            rooms: Arc::default(),
             cache_key,
             verified: Arc::default(),
         })
     }
 
     pub(crate) fn prune(&self) {
-        self.rooms.prune();
+        self.rooms.lock().unwrap().prune(rooms::now_ms());
         let now = Instant::now();
         self.verified
             .lock()
@@ -109,14 +110,11 @@ impl WatchTogether {
 }
 
 pub(crate) fn routes(app: &App) -> Router<App> {
-    app.watch_together
-        .rooms
-        .routes()
-        .route_layer(middleware::from_fn_with_state(app.clone(), authenticate))
+    rooms::routes().route_layer(middleware::from_fn_with_state(app.clone(), authenticate))
 }
 
 async fn authenticate(State(app): State<App>, request: Request, next: Next) -> Result<Response> {
     let (user, mut request) = app.watch_together.authenticate(&app, request).await?;
-    request.extensions_mut().insert(AccountId(user.as_u128()));
+    request.extensions_mut().insert(user);
     Ok(next.run(request).await)
 }

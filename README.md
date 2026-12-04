@@ -1,6 +1,6 @@
 # Shinchoku
 
-Shinchoku collects learning metrics and telemetry from tools such as Anki and miiru. It provides a web dashboard and a versioned API for recording events and querying learning totals. It also hosts Atsumaru Watch Together rooms for Miiru.
+Shinchoku collects learning metrics and telemetry from tools such as Anki and miiru. It provides a web dashboard and a versioned API for recording events and querying learning totals. It also hosts Watch Together rooms for Miiru.
 
 ## Run locally
 
@@ -31,9 +31,9 @@ Run `cargo run --locked` from the repository root. An exported `DATABASE_URL` ta
 
 ## Watch Together
 
-In Miiru, configure your account under **Settings → Shinchoku**, then enable **Use my Shinchoku account** under **Settings → Atsumaru**. Users who want to watch together connect to the same Shinchoku server with their own accounts.
+In Miiru, configure your account under **Settings → Shinchoku**, then select **Test Connection** under **Settings → Watch together**. Users who want to watch together connect to the same Shinchoku server with their own accounts.
 
-See the [Watch Together API](docs/api.md#watch-together) for the route prefixes and authentication.
+See the [Watch Together API](docs/api.md#watch-together) for the endpoints and authentication.
 
 ## Test
 
