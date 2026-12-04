@@ -1,4 +1,7 @@
-use aikyatchi::{Button, ButtonType, ButtonVariant, EmptyState, Field, Notice, Table, Tone};
+use aikyatchi::{
+    Badge, Button, ButtonType, ButtonVariant, EmptyState, Field, Notice, SearchInput,
+    SearchOptions, Table, Tone,
+};
 use chrono::NaiveDate;
 use leptos::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -103,7 +106,9 @@ pub fn browser(
         view! {
             <tr>
                 <th scope="row">{label}
-                    <small class="entry-description">{kind}" / "{entry.source}" / "{entry.language}</small>
+                    <div class="ak-cluster entry-description">
+                        <Badge>{kind}</Badge><small>{entry.source}" / "{entry.language}</small>
+                    </div>
                     {note.map(|note| view! { <small class="entry-note">{note}</small> })}
                 </th>
                 <td>{amount(Some(entry.amount), unit)}</td>
@@ -132,17 +137,28 @@ pub fn browser(
         <section id="entries" class="ak-section entry-browser" aria-labelledby="entries-heading">
             <h3 id="entries-heading">"Browse entries"</h3>
             {deleted.then(|| view! { <Notice tone=Tone::Success announce=true>"Learning entry deleted."</Notice> })}
-            <form action="/entries#entries" method="get" class="filter-grid" data-auto-submit="" data-live-filter="entry-results">
-                <Field label="Search entries"><input class="ak-input" name="q" type="search" data-live-search="" maxlength="120" value=filters.q.unwrap_or_default()
-                    placeholder="Amount, note, or entry ID" /></Field>
-                <Field label="Metric"><select class="ak-input" name="metric"><option value="">"All metrics"</option>{metric_options}</select></Field>
-                <Field label="Source"><input class="ak-input" name="source" maxlength="64" value=filters.source.unwrap_or_default() placeholder="manual" /></Field>
-                <Field label="Language"><input class="ak-input" name="language" maxlength="35" value=filters.language.unwrap_or_default() placeholder="ja" /></Field>
-                <Field label="From (UTC)"><input class="ak-input" name="from" type="date" value=filters.from.unwrap_or_default() /></Field>
-                <Field label="Before (UTC)"><input class="ak-input" name="to" type="date" value=filters.to.unwrap_or_default() /></Field>
-                <button class="ak-button" data-variant="outline" type="submit" data-filter-submit="">"Filter"</button>
-                <a href="/entries#entries">"Clear filters"</a>
-            </form>
+            <SearchInput id="entry-search" label="Search entries" action="/entries#entries"
+                value=filters.q.unwrap_or_default() class="filter-search"
+                options=SearchOptions {
+                    placeholder: "Amount, note, or entry ID".into(),
+                    max_recents: 0,
+                    max_width: "100%".into(),
+                    ..Default::default()
+                }
+                attr:data-auto-submit=""
+                attr:data-live-filter="entry-results"
+                fields=ToChildren::to_children(move || view! {
+                    <div class="filter-grid">
+                        <Field label="Metric"><select class="ak-input" name="metric"><option value="">"All metrics"</option>{metric_options}</select></Field>
+                        <Field label="Source"><input class="ak-input" name="source" maxlength="64" value=filters.source.unwrap_or_default() placeholder="manual" /></Field>
+                        <Field label="Language"><input class="ak-input" name="language" maxlength="35" value=filters.language.unwrap_or_default() placeholder="ja" /></Field>
+                        <Field label="From (UTC)"><input class="ak-input" name="from" type="date" value=filters.from.unwrap_or_default() /></Field>
+                        <Field label="Before (UTC)"><input class="ak-input" name="to" type="date" value=filters.to.unwrap_or_default() /></Field>
+                        <button class="ak-button" data-variant="outline" type="submit" formnovalidate data-filter-submit="">"Filter"</button>
+                        <a href="/entries#entries">"Clear filters"</a>
+                    </div>
+                })
+            />
             <AnimatedResults id="entry-results">
             {if no_entries {
                 view! { <EmptyState title="No entries match these filters." /> }.into_any()

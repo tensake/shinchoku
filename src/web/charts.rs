@@ -1,4 +1,6 @@
-use aikyatchi::{ChartAnnotation, ChartAxis, ChartOptions, ChartPoint, LineChart, LineCurve};
+use aikyatchi::{
+    ChartAnnotation, ChartAxis, ChartOptions, ChartPoint, ColumnChart, LineChart, LineCurve,
+};
 use leptos::prelude::*;
 use rust_decimal::prelude::ToPrimitive;
 
@@ -30,8 +32,8 @@ pub fn activity(series: Series) -> impl IntoView {
         .collect::<Vec<_>>();
     let options = ChartOptions {
         height: 224,
-        show_points: true,
         show_zero_line: true,
+        negative_color: Some("var(--ak-danger)".into()),
         unit: if series.metric.unit == "percentage" {
             " pp".into()
         } else {
@@ -40,7 +42,7 @@ pub fn activity(series: Series) -> impl IntoView {
         ..Default::default()
     };
 
-    view! { <LineChart label=format!("Daily changes in {}", series.metric.label) points=points options=options /> }
+    view! { <ColumnChart label=format!("Daily changes in {}", series.metric.label) points=points options=options /> }
 }
 
 fn active_history_slice(points: &[Point]) -> &[Point] {
@@ -135,7 +137,10 @@ mod tests {
         ];
         let trimmed = active_history_slice(&points);
         assert_eq!(trimmed.len(), 3);
-        assert_eq!(trimmed[0].date, NaiveDate::from_ymd_opt(2026, 11, 3).unwrap());
+        assert_eq!(
+            trimmed[0].date,
+            NaiveDate::from_ymd_opt(2026, 11, 3).unwrap()
+        );
 
         let single_last = vec![point(1, Some(0)), point(2, Some(0)), point(3, Some(10))];
         let trimmed_last = active_history_slice(&single_last);

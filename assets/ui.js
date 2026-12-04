@@ -192,8 +192,8 @@
   }
 
   function patchChart(current, next) {
-    const plot = current?.querySelector("figure[data-ak-chart]");
-    const incoming = next?.querySelector("figure[data-ak-chart]");
+    const plot = current?.querySelector(":scope > figure[data-ak-chart]");
+    const incoming = next?.querySelector(":scope > figure[data-ak-chart]");
     if (!plot || !incoming || plot.dataset.akChart !== incoming.dataset.akChart) return false;
     if (plot.dataset.akFrame === incoming.dataset.akFrame &&
         plot.getAttribute("aria-label") === incoming.getAttribute("aria-label") &&
@@ -234,7 +234,7 @@
   }
 
   function startDashboardPolling() {
-    const stats = document.getElementById("dashboard-stats");
+    const stats = document.querySelector("#dashboard-stats [data-ak-carousel-track]");
     if (!stats) return;
     let timer;
     let request;
@@ -254,14 +254,17 @@
         const next = new DOMParser().parseFromString(await response.text(), "text/html");
         if (abort.signal.aborted || document.hidden || activeFilter ||
             search !== location.search || selected !== metric?.value) return;
-        const incomingStats = next.getElementById("dashboard-stats");
+        const incomingStats = next.querySelector("#dashboard-stats [data-ak-carousel-track]");
         if (!incomingStats) return;
-        const cards = new Map(Array.from(stats.children, (card) => [card.dataset.stat, card]));
-        const updated = Array.from(incomingStats.children, (incoming) => {
-          const card = cards.get(incoming.dataset.stat);
-          if (!card) return incoming;
-          patchCounter(card.querySelector("[data-ak-counter]"), incoming.querySelector("[data-ak-counter]"));
-          return card;
+        const cards = new Map(Array.from(stats.children, (item) => [item.firstElementChild.dataset.stat, item]));
+        const updated = Array.from(incomingStats.children, (item) => {
+          const existing = cards.get(item.firstElementChild.dataset.stat);
+          if (!existing) {
+            restoreComponentStyles(item);
+            return item;
+          }
+          patchCounter(existing.querySelector("[data-ak-counter]"), item.querySelector("[data-ak-counter]"));
+          return existing;
         });
         if (updated.length !== stats.children.length || updated.some((card, index) => card !== stats.children[index])) {
           stats.replaceChildren(...updated);
@@ -324,31 +327,45 @@
     setupSidebar();
     revealDeletes();
     startDashboardPolling();
+    document.querySelectorAll("form[data-live-filter] [data-ak-search-query]").forEach((input) => {
+      input.required = false;
+    });
   });
 
   document.addEventListener("change", (event) => {
     const control = event.target;
     const form = control.form;
-    if (!form?.hasAttribute("data-auto-submit") || control.matches("[data-live-search]")) return;
+    if (!form?.hasAttribute("data-auto-submit") || control.matches("[data-ak-search-query]")) return;
     if (control.name === "chart_metric") form.querySelector('[name="target"]')?.remove();
     form.requestSubmit();
   });
 
   document.addEventListener("input", (event) => {
     const control = event.target;
-    if (!control.matches("[data-live-search]")) return;
+    if (!control.matches("[data-ak-search-query]")) return;
     window.clearTimeout(searchTimer);
     if (!event.isComposing) searchTimer = window.setTimeout(() => control.form.requestSubmit(), 300);
   });
 
   document.addEventListener("compositionend", (event) => {
     const control = event.target;
-    if (!control.matches("[data-live-search]")) return;
+    if (!control.matches("[data-ak-search-query]")) return;
     window.clearTimeout(searchTimer);
     searchTimer = window.setTimeout(() => control.form.requestSubmit(), 300);
   });
 
-  document.addEventListener("submit", async (event) => {
+  // Aikyatchi expects a query when submitting a search. Here an empty query clears it.
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (event.defaultPrevented || !form.matches("form[data-live-filter][data-ak-search]")) return;
+    if (form.querySelector("[data-ak-search-query]").value.trim()) return;
+    event.stopPropagation();
+    updateFilter(event);
+  }, true);
+
+  document.addEventListener("submit", updateFilter);
+
+  async function updateFilter(event) {
     const form = event.target;
     if (event.defaultPrevented || !form.matches("form[data-live-filter]")) return;
     event.preventDefault();
@@ -394,7 +411,7 @@
         }
       }
       if (url.search !== location.search) {
-        const method = form.querySelector("[data-live-search]") &&
+        const method = form.querySelector("[data-ak-search-query]") &&
           history.state?.shinchokuFilter === form.dataset.liveFilter ? "replaceState" : "pushState";
         history[method]({ shinchokuFilter: form.dataset.liveFilter }, "", url);
       }
@@ -413,7 +430,7 @@
         activeFilter = undefined;
       }
     }
-  });
+  }
 
   window.addEventListener("popstate", () => {
     if (location.search !== renderedSearch) location.reload();
