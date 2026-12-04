@@ -2355,13 +2355,19 @@ async fn self_service_deletion_and_atomic_anki_reconciliation(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn watch_together_uses_accounts_and_shares_the_registry_across_mounts(db: PgPool) {
+async fn watch_together_uses_accounts_for_room_operations(db: PgPool) {
     let app = app(db).await;
-    let rooms = "/api/v1/atsumaru/rooms";
-    let legacy_rooms = "/atsumaru/api/rooms";
+    let rooms = "/api/v1/watch-together/rooms";
 
     expect(
-        api(&app, Method::GET, "/atsumaru/api/health", None, None).await,
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/watch-together/health",
+            None,
+            None,
+        )
+        .await,
         StatusCode::UNAUTHORIZED,
     )
     .await;
@@ -2404,12 +2410,12 @@ async fn watch_together_uses_accounts_and_shares_the_registry_across_mounts(db: 
     )
     .await;
     let id = created["room_id"].as_str().unwrap();
-    let path = format!("{legacy_rooms}/{id}");
+    let path = format!("{rooms}/{id}");
     let join = format!("{path}/join");
     let sync = format!("{path}/sync");
     let mined = format!("{path}/mined");
     let rooms_list = json_body(
-        api(&app, Method::GET, legacy_rooms, Some(LEARNER), None).await,
+        api(&app, Method::GET, rooms, Some(LEARNER), None).await,
         StatusCode::OK,
     )
     .await;
@@ -2517,7 +2523,7 @@ async fn watch_together_uses_accounts_and_shares_the_registry_across_mounts(db: 
 
     change(&app, LEARNER, "rotated learner password").await;
     expect(
-        api(&app, Method::GET, legacy_rooms, Some(LEARNER), None).await,
+        api(&app, Method::GET, rooms, Some(LEARNER), None).await,
         StatusCode::UNAUTHORIZED,
     )
     .await;
@@ -2555,7 +2561,7 @@ async fn watch_together_uses_accounts_and_shares_the_registry_across_mounts(db: 
         api(
             &app,
             Method::GET,
-            "/api/v1/atsumaru/health",
+            "/api/v1/watch-together/health",
             Some(ADMIN),
             None,
         )

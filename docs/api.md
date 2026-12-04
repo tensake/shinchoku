@@ -114,17 +114,19 @@ Custom API errors use `{"error":"message"}`. Clients should handle HTTP status c
 
 ## Watch Together
 
-Shinchoku hosts the [Atsumaru Watch Together protocol](https://github.com/kouzan-org/atsumaru#api-overview). Use HTTP Basic authentication with an active Shinchoku account, including the derived sign-in credential for accounts that use client encryption.
+Shinchoku hosts Watch Together rooms for Miiru. Use HTTP Basic authentication with an active Shinchoku account, including the derived sign-in credential for accounts that use client encryption.
 
 | Method | Path |
 | --- | --- |
-| GET | `/api/v1/atsumaru/health` |
-| GET, POST | `/api/v1/atsumaru/rooms` |
-| POST | `/api/v1/atsumaru/rooms/{room_id}/join` |
-| POST | `/api/v1/atsumaru/rooms/{room_id}/sync` |
-| POST | `/api/v1/atsumaru/rooms/{room_id}/mined` |
-| DELETE | `/api/v1/atsumaru/rooms/{room_id}` |
+| GET | `/api/v1/watch-together/health` |
+| GET, POST | `/api/v1/watch-together/rooms` |
+| POST | `/api/v1/watch-together/rooms/{room_id}/join` |
+| POST | `/api/v1/watch-together/rooms/{room_id}/sync` |
+| POST | `/api/v1/watch-together/rooms/{room_id}/mined` |
+| DELETE | `/api/v1/watch-together/rooms/{room_id}` |
 
-The `/atsumaru/api` prefix is an alias for clients that append paths like `/api/rooms` to a configured base URL. Clients use the same JSON payloads on either prefix and authenticate with Shinchoku credentials. Guests must join and supply the room PIN if enabled before syncing or sharing cards. A client ID identifies a participant within a room, and its Shinchoku account controls that participant.
+Watch Together uses Shinchoku account authentication. Guests must join and supply the room PIN if enabled before syncing or sharing cards. A client ID identifies a participant within a room, and its Shinchoku account controls that participant.
 
 Rooms are shared among active accounts on the same instance, expire when idle, and are cleared when Shinchoku restarts. Route all Watch Together requests to the same Shinchoku process when running behind a proxy. Allow request bodies of up to 32 MiB on the mined-card routes if you want to support large media attachments.
+
+Each instance can host up to 64 active rooms, with up to 64 active participants per room including the host. Each room retains the newest mined-card events within a 200-event and 128 MiB cumulative payload limit.

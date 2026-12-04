@@ -120,9 +120,8 @@ pub fn router(app: App) -> Router {
     Router::new()
         .nest(
             "/api/v1",
-            api::routes().nest("/atsumaru", watch_together.clone()),
+            api::routes().nest("/watch-together", watch_together),
         )
-        .nest("/atsumaru/api", watch_together)
         .route(
             "/api/japanese-progress",
             axum::routing::get(api::japanese_progress),
