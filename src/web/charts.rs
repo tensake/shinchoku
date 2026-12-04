@@ -1,5 +1,6 @@
 use aikyatchi::{
-    ChartAnnotation, ChartAxis, ChartOptions, ChartPoint, ColumnChart, LineChart, LineCurve,
+    ChartAnnotation, ChartAxis, ChartOptions, ChartPoint, ColumnChart, ColumnEntry, LineChart,
+    LineCurve,
 };
 use leptos::prelude::*;
 use rust_decimal::prelude::ToPrimitive;
@@ -32,6 +33,11 @@ pub fn activity(series: Series) -> impl IntoView {
         .collect::<Vec<_>>();
     let options = ChartOptions {
         height: 224,
+        column_entry: ColumnEntry::Grow,
+        column_opacity: 0.86,
+        column_radius: 5.0,
+        column_width: 0.78,
+        entry_ms: 680,
         show_zero_line: true,
         negative_color: Some("var(--ak-danger)".into()),
         unit: if series.metric.unit == "percentage" {
@@ -124,6 +130,37 @@ mod tests {
             date: NaiveDate::from_ymd_opt(2026, 11, day).unwrap(),
             value: value.map(Decimal::from),
         }
+    }
+
+    #[test]
+    fn daily_activity_renders_inspectable_values_and_grow_motion() {
+        let points = vec![
+            point(1, Some(2)),
+            point(2, Some(7)),
+            point(3, Some(0)),
+            point(4, Some(4)),
+            point(5, Some(9)),
+            point(6, Some(-2)),
+            point(7, Some(6)),
+        ];
+        let series = Series {
+            metric: crate::learning::Metric {
+                key: "immersion".into(),
+                label: "Immersion".into(),
+                unit: "hours".into(),
+                kind: "standard".into(),
+            },
+            from: points[0].date,
+            to: points[6].date,
+            points,
+            checkpoints: Vec::new(),
+        };
+        let html = Owner::new().with(|| activity(series).into_view().to_html());
+        assert!(html.contains("data-ak-column-highlight"));
+        assert_eq!(html.matches(r#"class="ak-chart-column-value""#).count(), 6);
+        assert!(html.contains("0 h</td>"));
+        assert!(html.contains("7 h</span>"));
+        assert!(html.contains("grow"));
     }
 
     #[test]

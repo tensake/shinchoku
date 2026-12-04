@@ -6,8 +6,7 @@ rust-version = "1.94"
 license = "GPL-3.0-only"
 
 [dependencies]
-aikyatchi = { git = "https://github.com/kouzan-org/aikyatchi", rev = "33d994020805d06adfbf831b9698cf7bf09f8ca3", features = ["ssr"] }
-atsumaru = { git = "https://github.com/kouzan-org/atsumaru", rev = "c47dc64bbddd536b382bef0e4394dfe00ccc4b1c" }
+aikyatchi = { git = "https://github.com/tensake/aikyatchi", rev = "cba9b68b3939d164884c6ad970a238aa17922632", features = ["ssr"] }
 argon2 = { version = "0.5", features = ["std"] }
 axum = { version = "0.8", features = ["multipart"] }
 base64 = "0.22"
@@ -16,6 +15,7 @@ dotenvy = "0.15"
 getrandom = "0.4"
 hmac = "0.13"
 leptos = { version = "0.8", features = ["ssr"] }
+rand = "0.9"
 regex = "1"
 rust_decimal = { version = "1", features = ["serde-float"] }
 serde = { version = "1", features = ["derive"] }

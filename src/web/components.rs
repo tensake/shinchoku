@@ -1,6 +1,6 @@
 use aikyatchi::{
     Button, ButtonType, ButtonVariant, EmptyState, Link, LogOptions, NavItem, NavList, Table,
-    ThemeId, Tooltip, UnderlineNav,
+    ThemeId, UnderlineNav,
 };
 
 use leptos::prelude::*;
@@ -90,12 +90,10 @@ pub fn shell(user: &Profile, page: &str, title: &str, content: impl IntoView) ->
         <div class="workspace">
             <header class="topbar">
                 <div class="topbar-location">
-                    <Tooltip id="sidebar-toggle-tip" text="Show or hide navigation" class="sidebar-tooltip">
-                        <button type="button" class="ak-button sidebar-toggle" data-variant="ghost" data-icon-only=""
-                            aria-controls="sidebar" aria-expanded="false" aria-label="Toggle sidebar">
-                            {icon("panel-left")}
-                        </button>
-                    </Tooltip>
+                    <button type="button" class="ak-button sidebar-toggle" data-variant="ghost" data-icon-only=""
+                        aria-controls="sidebar" aria-expanded="false" aria-label="Toggle sidebar" title="Toggle sidebar">
+                        {icon("panel-left")}
+                    </button>
                     <span class="topbar-title">{title.to_owned()}</span>
                 </div>
                 <Link class="account-link" href="/settings/profile">

@@ -81,14 +81,14 @@ mod tests {
 
     #[test]
     fn a_page_only_authorizes_recognized_layout_declarations() {
-        let html = r#"<div style="--ak-chart-height:224px;left:40%;--ak-carousel-item:10rem;"></div>
+        let html = r#"<div style="--ak-chart-height:224px;left:40%;--ak-carousel-item:10rem;--ak-column-label-width:10%;--ak-column-label-height:20%;"></div>
             <p style="background:url(other);">Text</p>"#;
         let response = Owner::new().with(|| Page(html.into()).into_response());
         let policy = response.headers()[CONTENT_SECURITY_POLICY]
             .to_str()
             .unwrap();
         let hash = STANDARD.encode(Sha256::digest(
-            "--ak-chart-height:224px;left:40%;--ak-carousel-item:10rem;",
+            "--ak-chart-height:224px;left:40%;--ak-carousel-item:10rem;--ak-column-label-width:10%;--ak-column-label-height:20%;",
         ));
         assert_eq!(
             policy,

@@ -1,6 +1,4 @@
-use aikyatchi::{
-    Button, ButtonType, ButtonVariant, EmptyState, Field, Markdown, Notice, Section, Tone,
-};
+use aikyatchi::{Button, ButtonType, ButtonVariant, Field, Notice, Section, Tone};
 use axum::{
     Form as AxumForm,
     extract::{Path, State},
@@ -247,9 +245,9 @@ pub fn panel(
                 <p>"Automatically add entries on a recurring calendar schedule."</p>
             </div></div>
             {private.then(|| view! {
-                <Markdown source="> [!NOTE]\n> Private logs are enabled. Schedules are paused until you resume them after turning off private logs." />
+                <Notice tone=Tone::Info>"Private logs are enabled. Schedules are paused until you resume them after turning off private logs."</Notice>
             })}
-            {(!private && empty).then(|| view! { <EmptyState title="No schedules yet." /> })}
+            {(!private && empty).then(|| view! { <p class="muted">"No schedules yet."</p> })}
             <ul class="schedule-list">{cards}</ul>
             {create_form.map(|form| view! {
                 <details class="schedule-editor new-schedule">

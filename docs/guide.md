@@ -2,6 +2,8 @@
 
 Sign in with the username and temporary password issued by your administrator. Choose a new password on the first sign-in. The dashboard shows totals for your selected language, new daily activity over the last seven days, and recent events. Choose a metric directly on the chart. The daily chart includes additions and the changes recorded by checkpoints. Opening imports show a change when there is an earlier checkpoint to compare against. For percentage metrics, the chart shows the change from the latest earlier day's snapshot.
 
+Daily activity bars grow together when the chart enters view. Hover or focus the chart and use the arrow keys to follow a day. Nonzero values appear inside the bars or beside very short bars. Hover over an empty day to inspect its value. Open **View chart data** for the full list.
+
 **Learning data** opens with a cumulative progress chart for your dashboard language. It defaults to vocabulary and the last 90 days. Choose another metric or time range above the chart. Checkpoints are marked on the chart, with the latest one shown below it. The event log below can be filtered by metric, source, language, and UTC date.
 
 The **Kanji grid** at the bottom of Learning data shows all 2,136 Jōyō kanji in the official order. Sync Japanese vocabulary or kanji decks with the Shinchoku Anki add-on to color the grid. Each character uses its longest current review interval from either deck type. The counters show the share of Jōyō kanji studied and the share with an interval of at least 21 days. Sort by maturity, include studied kanji outside the Jōyō list, or save a PNG of the displayed grid and its statistics.

@@ -1,6 +1,6 @@
 # Shinchoku
 
-Shinchoku collects learning metrics and telemetry from tools such as Anki and miiru. It provides a web dashboard and a versioned API for recording events and querying learning totals. It also hosts Atsumaru Watch Together rooms for Miiru.
+Shinchoku collects learning metrics and telemetry from tools such as Anki and miiru. It provides a web dashboard and a versioned API for recording events and querying learning totals. It also hosts Watch Together rooms for Miiru.
 
 ## Run locally
 
@@ -31,22 +31,26 @@ Run `cargo run --locked` from the repository root. An exported `DATABASE_URL` ta
 
 ## Watch Together
 
-In Miiru, configure your account under **Settings → Shinchoku**, then enable **Use my Shinchoku account** under **Settings → Atsumaru**. Users who want to watch together connect to the same Shinchoku server with their own accounts.
+In Miiru, configure your account under **Settings → Shinchoku**, then open **Settings → Watch together** and choose **Test Connection**. Users who want to watch together connect to the same Shinchoku server with their own accounts.
 
-See the [Watch Together API](docs/api.md#watch-together) for the route prefixes and authentication.
+Room management and playback synchronization are built into Shinchoku. See the [Watch Together API](docs/api.md#watch-together) for the route prefixes and authentication.
 
 ## Test
 
 ```sh
+export DATABASE_URL='postgres://shinchoku:local-dev-password@127.0.0.1:5432/shinchoku'
 cargo test --locked
-DATABASE_URL='postgres://shinchoku:local-dev-password@127.0.0.1:5432/shinchoku' \
-  cargo test --locked --test http -- --ignored
+cargo test --locked -- --ignored
 ```
 
-The ignored HTTP tests require a disposable PostgreSQL instance with permission to create and drop test databases.
+The Watch Together and ignored database tests require a disposable PostgreSQL instance with permission to create and drop test databases.
 
 The interface uses [Lucide](https://lucide.dev/) icons under the terms in [assets/LUCIDE-LICENSE](assets/LUCIDE-LICENSE).
 
 The Japanese wordmark uses a two-glyph subset of Zen Old Mincho Bold. See [assets/ZEN-OLD-MINCHO-LICENSE](assets/ZEN-OLD-MINCHO-LICENSE).
 
 The Jōyō grid follows the [2010 index published by Japan’s Agency for Cultural Affairs](https://www.bunka.go.jp/kokugo_nihongo/sisaku/joho/joho/kijun/naikaku/kanji/joyokanjisakuin/index.html).
+
+## Shared UI dependency
+
+Cargo uses the checked-in Aikyatchi source at `vendor/aikyatchi` so this checkout builds with the chart changes before the upstream revision is published. The snapshot comes from revision `cba9b68` of [tensake/aikyatchi](https://github.com/tensake/aikyatchi). Once that revision is available upstream, remove the Aikyatchi source replacement from `.cargo/config.toml` and the snapshot from `vendor/` to use the pinned Git dependency directly.

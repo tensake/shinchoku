@@ -1,0 +1,7 @@
+[source.aikyatchi]
+git = "https://github.com/tensake/aikyatchi"
+rev = "cba9b68b3939d164884c6ad970a238aa17922632"
+replace-with = "vendored-aikyatchi"
+
+[source.vendored-aikyatchi]
+directory = "vendor"

@@ -1,7 +1,6 @@
 use aikyatchi::{
-    Badge, Button, ButtonType, ButtonVariant, Carousel, CarouselArrows, CarouselOptions, Counter,
-    CounterOptions, Field, LogEntry, LogOptions, LogView, PickerItem, ProgressBar, Section,
-    SegmentedPicker, Table, Tone,
+    Badge, Button, ButtonType, ButtonVariant, Counter, CounterOptions, Field, LogEntry, LogOptions,
+    LogView, PickerItem, ProgressBar, Section, SegmentedPicker, Table, Tone,
 };
 use chrono::{Days, Utc};
 use rust_decimal::prelude::ToPrimitive;
@@ -97,18 +96,8 @@ pub async fn dashboard(
             .find(|total| total.key == key)
             .map(|total| (total, icon))
     })
-    .map(|(total, symbol)| stat_card(total, symbol).into_any())
-    .collect::<Fragment>();
-    let stats_options = CarouselOptions {
-        max_visible: 4,
-        min_item_width: "10rem".into(),
-        gap: "var(--ak-space)".into(),
-        arrows: CarouselArrows::BottomRight,
-        previous_label: "Previous statistics".into(),
-        next_label: "Next statistics".into(),
-        status_format: "Statistic {first} of {total}".into(),
-        ..Default::default()
-    };
+    .map(|(total, symbol)| stat_card(total, symbol))
+    .collect_view();
     let metric_options = metric_options(&metrics, Some(key));
     let activity_label = if series.metric.unit == "percentage" {
         "Last 7 days in UTC, change in percentage points"
@@ -159,9 +148,7 @@ pub async fn dashboard(
     });
     let body = view! {
         {heading("Learning dashboard", "")}
-        <div id="dashboard-stats">
-            <Carousel label="Quick stats" options=stats_options children=Box::new(move || cards) />
-        </div>
+        <section class="quick-stats" id="dashboard-stats" aria-label="Quick stats">{cards}</section>
         <div class="insights" id="dashboard-insights">
             <Section class="chart-card">
                 <div class="section-heading">

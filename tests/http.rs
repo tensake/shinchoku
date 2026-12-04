@@ -971,7 +971,7 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
     )
     .await;
     let page = String::from_utf8(page).unwrap();
-    assert!(page.contains("data-ak-carousel-track"));
+    assert!(page.contains(r#"class="quick-stats""#));
     assert!(page.contains("data-ak-chart=\"column\""));
     assert!(page.contains("data-ak-counter=\"\""));
     assert!(page.contains("data-ak-log="));
@@ -1083,7 +1083,7 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
     let browser = String::from_utf8(browser).unwrap();
     assert!(browser.contains("Browse entries") && browser.contains("Past learning"));
     assert!(browser.contains(r#"data-live-filter="entry-results""#));
-    assert!(browser.contains(r#"id="entry-search""#));
+    assert!(browser.contains("data-live-search"));
     assert!(browser.contains("data-confirm-delete") && browser.contains("/assets/icons.svg#trash"));
     let id = vocabulary["id"].as_str().unwrap();
     assert!(browser.contains(&format!("/entries/{id}/delete")));
@@ -1862,8 +1862,6 @@ async fn anime_immersion_search_and_reports(db: PgPool) {
         "Rewatch 1",
         "Sample Actor",
         "90% (9/10 reviews)",
-        "Anki review outcomes",
-        "data-ak-pie-slice",
         "進",
         "19:00",
     ] {
@@ -2355,13 +2353,12 @@ async fn self_service_deletion_and_atomic_anki_reconciliation(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
-async fn watch_together_uses_accounts_and_shares_the_registry_across_mounts(db: PgPool) {
+async fn watch_together_uses_accounts_for_room_operations(db: PgPool) {
     let app = app(db).await;
-    let rooms = "/api/v1/atsumaru/rooms";
-    let legacy_rooms = "/atsumaru/api/rooms";
+    let rooms = "/api/v1/watch-together/rooms";
 
     expect(
-        api(&app, Method::GET, "/atsumaru/api/health", None, None).await,
+        api(&app, Method::GET, "/api/v1/watch-together/health", None, None).await,
         StatusCode::UNAUTHORIZED,
     )
     .await;
@@ -2404,12 +2401,12 @@ async fn watch_together_uses_accounts_and_shares_the_registry_across_mounts(db: 
     )
     .await;
     let id = created["room_id"].as_str().unwrap();
-    let path = format!("{legacy_rooms}/{id}");
+    let path = format!("{rooms}/{id}");
     let join = format!("{path}/join");
     let sync = format!("{path}/sync");
     let mined = format!("{path}/mined");
     let rooms_list = json_body(
-        api(&app, Method::GET, legacy_rooms, Some(LEARNER), None).await,
+        api(&app, Method::GET, rooms, Some(LEARNER), None).await,
         StatusCode::OK,
     )
     .await;
@@ -2517,7 +2514,7 @@ async fn watch_together_uses_accounts_and_shares_the_registry_across_mounts(db: 
 
     change(&app, LEARNER, "rotated learner password").await;
     expect(
-        api(&app, Method::GET, legacy_rooms, Some(LEARNER), None).await,
+        api(&app, Method::GET, rooms, Some(LEARNER), None).await,
         StatusCode::UNAUTHORIZED,
     )
     .await;
@@ -2555,7 +2552,7 @@ async fn watch_together_uses_accounts_and_shares_the_registry_across_mounts(db: 
         api(
             &app,
             Method::GET,
-            "/api/v1/atsumaru/health",
+            "/api/v1/watch-together/health",
             Some(ADMIN),
             None,
         )

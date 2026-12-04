@@ -12,6 +12,22 @@
   --topbar-height: 62px;
 }
 
+.ak-ui .ak-section:not([data-flush]) { border: 1px solid var(--ak-border); }
+.ak-ui .ak-badge {
+  --ak-badge-padding: 0 .45rem;
+  --ak-badge-radius: .35rem;
+  --ak-badge-weight: inherit;
+  --ak-badge-bg: color-mix(in srgb, var(--ak-tone, var(--ak-text)) 9%, var(--ak-surface));
+  --ak-badge-border: 1px solid color-mix(in srgb, var(--ak-tone, var(--ak-text)) 24%, var(--ak-border));
+}
+.ak-ui [data-ak-chart="line"] .ak-chart-fill {
+  opacity: calc(.18 * var(--ak-fill-visibility, 1));
+  mask-image: linear-gradient(black, transparent);
+  mask-origin: border-box;
+  mask-clip: border-box;
+}
+.ak-ui [data-ak-chart="line"] .ak-chart-tooltip { animation: none; }
+
 body { margin: 0; min-height: 100vh; font-size: 14px; }
 h1, h2, h3, p, dl { margin: 0; }
 h1 { font-size: clamp(1.65rem, 2.8vw, 2.15rem); font-weight: 680; letter-spacing: -.045em; line-height: 1.15; }
@@ -51,7 +67,7 @@ svg { flex: none; vertical-align: middle; }
 .ak-ui .ak-nav [aria-current="page"] { font-weight: 700; }
 .ak-ui :is(.page-picker, .docs-picker) {
   width: fit-content; max-width: 100%; padding: .22rem;
-  background: var(--ak-surface);
+  background: var(--ak-surface); border: 1px solid var(--ak-border);
   border-radius: var(--ak-radius);
 }
 .ak-ui .page-picker[data-ak-nav] ul { flex-flow: row wrap; gap: .2rem; }
@@ -121,7 +137,6 @@ svg { flex: none; vertical-align: middle; }
 .chart-filter select { min-height: 36px; padding: 6px; max-width: 190px; }
 .stat-card { container-type: inline-size; }
 .stat-card p { font-size: clamp(1.125rem, 15cqi, 1.95rem); }
-#dashboard-stats .stat-card { min-block-size: 100%; }
 .progress-card {
   display: grid; align-content: start; gap: .75rem;
 }
@@ -139,7 +154,7 @@ svg { flex: none; vertical-align: middle; }
 .forecast-result {
   display: grid; gap: .25rem; width: fit-content; max-width: 100%;
   padding: .85rem 1.15rem; background: var(--ak-accent-soft);
-  border-radius: var(--ak-radius);
+  border: 1px solid var(--ak-border); border-radius: var(--ak-radius);
 }
 .forecast-result span { color: var(--ak-muted); font-size: .875rem; }
 .forecast-result strong { font-size: clamp(1.15rem, 4vw, 1.55rem); letter-spacing: -.025em; }
@@ -151,41 +166,14 @@ svg { flex: none; vertical-align: middle; }
 .form { max-width: 470px; }
 .filter-grid { display: flex; flex-wrap: wrap; gap: .75rem; align-items: flex-end; min-width: 0; }
 .filter-grid > .ak-field { flex: 1 1 130px; min-width: 0; }
-.ak-ui .filter-search { display: grid; gap: var(--ak-space); }
-.ak-ui .filter-search .ak-search-field {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-}
-.ak-ui .filter-search .ak-search-field label {
-  position: static;
-  grid-column: 1 / -1;
-  width: auto;
-  height: auto;
-  padding: .55rem .85rem 0;
-  overflow: visible;
-  clip-path: none;
-  white-space: normal;
-  font-weight: 600;
-}
-.ak-ui .filter-search .ak-search-field :is(input, button):focus-visible {
-  outline: 2px solid var(--ak-accent);
-  outline-offset: -3px;
-}
-.ak-ui .filter-search .filter-grid > button {
-  padding-inline: .8rem;
-  border: 1px solid var(--ak-border);
-  color: var(--ak-text);
-}
 .advanced-filters { order: 2; flex: 1 0 100%; }
 .advanced-filters .filter-grid { padding-top: .75rem; }
 [data-enhanced] form[data-auto-submit]:not([data-filter-error]) [data-filter-submit],
 [data-enhanced] .content:has(#learning-filters:not([data-filter-error])) [data-filter-submit][form="learning-filters"] { display: none; }
 
 .manual-entry-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-.entry-browser { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ak-space); min-width: 0; }
+.entry-browser { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-bottom: 20px; border-bottom: 1px solid var(--ak-border); min-width: 0; }
 .entry-description, .entry-note { display: block; margin-top: 3px; font-weight: 400; }
-.ak-ui .entry-description.ak-cluster { display: flex; gap: .35rem .5rem; }
 .entry-note { max-width: 28ch; white-space: normal; overflow-wrap: anywhere; }
 .entry-delete .ak-button { margin-top: 5px; }
 .entry-delete-button .delete-confirm-icon,
@@ -337,7 +325,7 @@ summary { cursor: pointer; font-weight: 600; }
 .ak-ui .leaderboard-controls select { max-width: min(200px, 65vw); }
 .ak-ui .topbar .sidebar-toggle { width: 2.4rem; }
 .ak-ui .history-range .ak-picker-track { flex-wrap: wrap; }
-html:not([data-enhanced]) .sidebar-tooltip { display: none; }
+html:not([data-enhanced]) .sidebar-toggle { display: none; }
 
 @media (prefers-reduced-motion: no-preference) {
   [data-sidebar-ready] .sidebar { transition: width 200ms ease, transform 200ms ease; }
@@ -387,8 +375,8 @@ html:not([data-enhanced]) .sidebar-tooltip { display: none; }
   gap: .45rem; margin-block: .8rem;
 }
 .kanji-stats div {
-  padding: .6rem .8rem; background: var(--ak-subtle);
-  border-radius: var(--ak-radius);
+  padding: .6rem .8rem; background: var(--ak-bg);
+  border: 1px solid var(--ak-border); border-radius: var(--ak-radius);
 }
 .kanji-stats dt { color: var(--ak-muted); font-size: .82rem; }
 .kanji-stats dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; }
@@ -399,7 +387,7 @@ html:not([data-enhanced]) .sidebar-tooltip { display: none; }
 .kanji-scroll {
   max-block-size: min(33rem, 70vh); overflow: auto; scrollbar-gutter: stable;
   padding: .5rem; background: var(--ak-bg);
-  border-radius: var(--ak-radius);
+  border: 1px solid var(--ak-border); border-radius: var(--ak-radius);
 }
 .kanji-scroll:focus-visible { outline: 2px solid var(--ak-accent); outline-offset: 2px; }
 .kanji-tiles {
@@ -422,7 +410,7 @@ html:not([data-enhanced]) .sidebar-tooltip { display: none; }
 
 .schedule-list { padding: 0; margin: 0; list-style: none; }
 .schedule-item {
-  background: var(--ak-subtle); border-radius: var(--ak-radius);
+  border: 1px solid var(--ak-border); border-radius: var(--ak-radius);
   margin-block-end: .5rem; padding: .75rem;
 }
 .schedule-item-heading, .schedule-actions, .schedule-weekdays, .schedule-interval {
