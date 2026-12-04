@@ -1,5 +1,6 @@
 use aikyatchi::{
-    ChartAxis, ChartOptions, ChartPoint, EmptyState, Field, LineChart, Section, Table,
+    ChartAxis, ChartOptions, ChartPoint, EmptyState, Field, LineChart, PieChart, PieOptions,
+    PieSlice, SearchInput, SearchOptions, Section, Table,
 };
 use axum::{
     extract::{Query, State},
@@ -239,6 +240,16 @@ fn anki_retention(snapshots: Vec<Retention>) -> impl IntoView {
             percentage(remembered as f64, reviews as f64)
         )
     });
+    let slices = snapshots.first().map(|row| {
+        vec![
+            PieSlice::new("remembered", "Remembered", row.total_remembered as f64),
+            PieSlice::new(
+                "forgotten",
+                "Forgotten",
+                (row.total_reviews - row.total_remembered) as f64,
+            ),
+        ]
+    });
     let rows = snapshots
         .into_iter()
         .map(|row| {
@@ -260,6 +271,12 @@ fn anki_retention(snapshots: Vec<Retention>) -> impl IntoView {
                 </div>
                 {totals.clone().map(|totals| view! { <strong>{totals}</strong> })}
             </div>
+            {slices.map(|slices| view! {
+                <PieChart label="Anki review outcomes" slices=slices
+                    options=PieOptions {
+                        hole: 0.62, precision: 0, size: "14rem".into(), ..Default::default()
+                    } />
+            })}
             {totals.is_some().then(|| view! {
                 <Table label="Anki retention" head=|| view! {
                     <tr><th scope="col">"Episode"</th><th scope="col">"Remembered"</th><th scope="col">"Reviews"</th></tr>
@@ -372,10 +389,19 @@ pub async fn mining(
     let body = view! {
         {heading("Mined words", "Find terms, example sentences and exact Miiru source links.")}
         {super::components::report_tabs("/telemetry/mined")}
-        <Section><form class="filter-grid" action="/telemetry/mined" data-auto-submit="" data-live-filter="mined-results">
-            <Field label="Word, phrase or exact source link"><input class="ak-input" type="search" name="q" value=q maxlength="1200" data-live-search="" /></Field>
-            <button type="submit" class="ak-button" data-variant="outline" data-filter-submit="">"Search"</button>
-        </form></Section>
+        <Section>
+            <SearchInput id="mined-search" label="Word, phrase or exact source link"
+                action="/telemetry/mined" value=q class="filter-search"
+                options=SearchOptions {
+                    placeholder: "Search mined words".into(),
+                    max_length: 1200,
+                    max_recents: 0,
+                    ..Default::default()
+                }
+                attr:data-live-filter="mined-results"
+                fields=ToChildren::to_children(|| view! { <a href="/telemetry/mined">"Clear search"</a> })
+            />
+        </Section>
         <section class="ak-section" id="mined-results">
             <div class="section-heading"><p>"Encounters count exact subtitle tokens from later completed watches of other titles."</p></div>
             {empty.then(|| view! { <EmptyState title="No mined words match this search." /> })}

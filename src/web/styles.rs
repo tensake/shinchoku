@@ -23,7 +23,7 @@ static TAG: LazyLock<Regex> = LazyLock::new(|| {
         .expect("valid start tag pattern")
 });
 static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#" style="((?:(?:--ak-[a-z-]+|left|top|inset-block-start|max-block-size): *(?:-?[0-9]+(?:\.[0-9]+)?(?:%|px|ms|deg)?|var\(--ak-[a-z-]+\));)+)"|"[^"]*"|'[^']*'"#)
+    Regex::new(r#" style="((?:(?:--ak-[a-z-]+|left|top|inset-block-start|max-block-size): *(?:-?[0-9]+(?:\.[0-9]+)?(?:%|px|rem|ms|deg)?|var\(--ak-[a-z-]+\));)+)"|"[^"]*"|'[^']*'"#)
         .expect("valid style attribute pattern")
 });
 
@@ -81,13 +81,15 @@ mod tests {
 
     #[test]
     fn a_page_only_authorizes_recognized_layout_declarations() {
-        let html = r#"<div style="--ak-chart-height:224px;left:40%;"></div>
+        let html = r#"<div style="--ak-chart-height:224px;left:40%;--ak-carousel-item:10rem;"></div>
             <p style="background:url(other);">Text</p>"#;
         let response = Owner::new().with(|| Page(html.into()).into_response());
         let policy = response.headers()[CONTENT_SECURITY_POLICY]
             .to_str()
             .unwrap();
-        let hash = STANDARD.encode(Sha256::digest("--ak-chart-height:224px;left:40%;"));
+        let hash = STANDARD.encode(Sha256::digest(
+            "--ak-chart-height:224px;left:40%;--ak-carousel-item:10rem;",
+        ));
         assert_eq!(
             policy,
             format!(

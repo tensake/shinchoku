@@ -971,7 +971,8 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
     )
     .await;
     let page = String::from_utf8(page).unwrap();
-    assert!(page.contains("data-ak-chart=\"line\""));
+    assert!(page.contains("data-ak-carousel-track"));
+    assert!(page.contains("data-ak-chart=\"column\""));
     assert!(page.contains("data-ak-counter=\"\""));
     assert!(page.contains("data-ak-log="));
     assert_chart_reading(&page, today, "5");
@@ -1081,6 +1082,8 @@ async fn custom_metrics_and_chart_history(db: PgPool) {
     .await;
     let browser = String::from_utf8(browser).unwrap();
     assert!(browser.contains("Browse entries") && browser.contains("Past learning"));
+    assert!(browser.contains(r#"data-live-filter="entry-results""#));
+    assert!(browser.contains(r#"id="entry-search""#));
     assert!(browser.contains("data-confirm-delete") && browser.contains("/assets/icons.svg#trash"));
     let id = vocabulary["id"].as_str().unwrap();
     assert!(browser.contains(&format!("/entries/{id}/delete")));
@@ -1859,6 +1862,8 @@ async fn anime_immersion_search_and_reports(db: PgPool) {
         "Rewatch 1",
         "Sample Actor",
         "90% (9/10 reviews)",
+        "Anki review outcomes",
+        "data-ak-pie-slice",
         "進",
         "19:00",
     ] {
