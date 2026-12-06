@@ -23,7 +23,7 @@ use crate::{
     error::{Error, Result},
     immersion,
     learning::{self, EventUpdate, Filter, NewEvent, NewMetric, Pagination, SeriesMode},
-    progress, reports, telemetry,
+    progress, reports, sync, telemetry,
 };
 
 pub(crate) fn routes() -> Router<App> {
@@ -59,6 +59,11 @@ pub(crate) fn routes() -> Router<App> {
             get(get_telemetry).delete(delete_telemetry),
         )
         .route("/ingest", post(ingest))
+        .route("/sync/{client}", get(sync_pull))
+        .route(
+            "/sync/{client}/{category}",
+            axum::routing::put(sync_push).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+        )
         .route("/private-logs", get(private_list).post(private_add))
         .route("/private-logs/{id}", delete(private_delete))
         .route("/reports/recap", get(recap))
@@ -687,4 +692,28 @@ async fn user_stats(
     let profile = auth::profile(&app, id).await?;
     let totals = learning::totals(&app.db, id, params(query)?).await?;
     Ok(Json(json!({ "user": profile, "metrics": totals })))
+}
+
+async fn sync_pull(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    Path(client): Path<String>,
+    query: Params<sync::PullQuery>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    let since = params(query)?.since.max(0);
+    Ok(Json(sync::pull(&app.db, identity.user.id, &client, since).await?))
+}
+
+async fn sync_push(
+    State(app): State<App>,
+    Basic(identity): Basic,
+    Path((client, category)): Path<(String, String)>,
+    data: Input<sync::PushRequest>,
+) -> Result<impl IntoResponse> {
+    identity.active()?;
+    let req = input(data)?;
+    Ok(Json(
+        sync::push(&app.db, identity.user.id, &client, &category, req.payload).await?,
+    ))
 }
