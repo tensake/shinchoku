@@ -12,6 +12,7 @@ mod private_logs;
 mod progress;
 mod reports;
 mod schedules;
+mod sync;
 mod telemetry;
 mod watch_together;
 mod web;
