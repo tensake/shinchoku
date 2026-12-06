@@ -36,6 +36,15 @@ All paths in the tables are relative to `/api/v1` unless otherwise specified.
 
 A settings object looks like `{"version":1,"display_name":"Learner","theme":"system","language":"ja","progress_preset":"tenset"}`. Supported themes are `system`, `light`, `dark`, `rose-pine`, `catppuccin`, `github`, `tokyo-night`, and `gruvbox`. Only identification and password replacement are available with temporary or recovery credentials.
 
+### Client sync
+
+Clients can opt in to storing JSON snapshots for the authenticated account. Client and category names are 1–32 characters and use lowercase ASCII letters, digits, hyphens, or underscores.
+
+- `GET /sync/{client}` returns `latest_revision` and a `categories` object keyed by category name. Each category contains its `revision`, `updated_at`, and `payload`. Pass `?since=<latest_revision>` from the last pull to retrieve only categories changed after that revision. With no `since`, the response contains all categories for the client.
+- `PUT /sync/{client}/{category}` replaces a snapshot and returns its `category`, `revision`, and `updated_at`. Send `{"expected_revision":0,"payload":{...}}` to create a category. To update it, use the revision of that category as `expected_revision`. A stale revision returns HTTP 409. Pull the latest state before deciding what to write next. Keep using the last pull's `latest_revision` as the pull cursor after a write.
+
+The account can store up to 16 categories across all clients. Creating a category at the limit returns HTTP 409, and existing categories can still be updated. Request bodies and stored JSON payloads are each limited to 2 MiB.
+
 ### Metric definitions
 
 | Key | Unit | Aggregation |

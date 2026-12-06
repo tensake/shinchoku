@@ -127,6 +127,129 @@ fn assert_chart_reading(page: &str, date: chrono::NaiveDate, value: &str) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn client_sync_revision_order_and_conflicts(db: PgPool) {
+    let app = app(db).await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    create(&app, INITIAL.0, INITIAL.1).await;
+    change(&app, INITIAL, LEARNER.1).await;
+
+    let push = |path, expected_revision, value| {
+        api(
+            &app,
+            Method::PUT,
+            path,
+            Some(LEARNER),
+            Some(json!({"expected_revision": expected_revision, "payload": {"value": value}})),
+        )
+    };
+    let study = "/api/v1/sync/miiru/study";
+    let settings = "/api/v1/sync/miiru/settings";
+    let created = json_body(push(study, 0, 1).await, StatusCode::OK).await;
+    assert_eq!(created["revision"], 1);
+    let initial = json_body(
+        api(&app, Method::GET, "/api/v1/sync/miiru", Some(LEARNER), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(initial["latest_revision"], 1);
+    assert_eq!(initial["categories"]["study"]["payload"]["value"], 1);
+
+    let created = json_body(push(settings, 0, 2).await, StatusCode::OK).await;
+    assert_eq!(created["revision"], 2);
+    let delta = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/sync/miiru?since=1",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(delta["latest_revision"], 2);
+    assert!(delta["categories"].get("study").is_none());
+    assert_eq!(delta["categories"]["settings"]["payload"]["value"], 2);
+
+    let (first, second) = tokio::join!(push(study, 1, 3), push(study, 1, 4));
+    let (winner, loser, value) = if first.status() == StatusCode::OK {
+        (first, second, 3)
+    } else {
+        (second, first, 4)
+    };
+    assert_eq!(json_body(winner, StatusCode::OK).await["revision"], 3);
+    expect(loser, StatusCode::CONFLICT).await;
+    let delta = json_body(
+        api(
+            &app,
+            Method::GET,
+            "/api/v1/sync/miiru?since=2",
+            Some(LEARNER),
+            None,
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(delta["latest_revision"], 3);
+    assert_eq!(delta["categories"]["study"]["payload"]["value"], value);
+    assert!(delta["categories"].get("settings").is_none());
+
+    let other_account = json_body(
+        api(&app, Method::GET, "/api/v1/sync/miiru", Some(ADMIN), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        other_account,
+        json!({"latest_revision": 0, "categories": {}})
+    );
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn client_sync_limits_categories_across_clients(db: PgPool) {
+    let app = app(db.clone()).await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    sqlx::query(
+        "INSERT INTO client_sync_state (user_id, client, category, revision)
+         SELECT id, 'miiru', 'category-' || number, number
+         FROM accounts CROSS JOIN generate_series(1, 16) AS number WHERE username = 'admin'",
+    )
+    .execute(&db)
+    .await
+    .unwrap();
+
+    expect(
+        api(
+            &app,
+            Method::PUT,
+            "/api/v1/sync/another-client/settings",
+            Some(ADMIN),
+            Some(json!({"expected_revision": 0, "payload": {}})),
+        )
+        .await,
+        StatusCode::CONFLICT,
+    )
+    .await;
+    let updated = json_body(
+        api(
+            &app,
+            Method::PUT,
+            "/api/v1/sync/miiru/category-1",
+            Some(ADMIN),
+            Some(json!({"expected_revision": 1, "payload": {"updated": true}})),
+        )
+        .await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(updated["revision"], 17);
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
 async fn learning_api_and_privacy(db: PgPool) {
     let app = app(db).await;
     let response = api(&app, Method::GET, "/api/v1/me", None, None).await;

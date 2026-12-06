@@ -62,7 +62,8 @@ pub(crate) fn routes() -> Router<App> {
         .route("/sync/{client}", get(sync_pull))
         .route(
             "/sync/{client}/{category}",
-            axum::routing::put(sync_push).layer(DefaultBodyLimit::max(2 * 1024 * 1024)),
+            axum::routing::put(sync_push)
+                .layer(DefaultBodyLimit::max(sync::MAX_PAYLOAD_BYTES as usize)),
         )
         .route("/private-logs", get(private_list).post(private_add))
         .route("/private-logs/{id}", delete(private_delete))
@@ -702,7 +703,9 @@ async fn sync_pull(
 ) -> Result<impl IntoResponse> {
     identity.active()?;
     let since = params(query)?.since.max(0);
-    Ok(Json(sync::pull(&app.db, identity.user.id, &client, since).await?))
+    Ok(Json(
+        sync::pull(&app.db, identity.user.id, &client, since).await?,
+    ))
 }
 
 async fn sync_push(
@@ -712,8 +715,7 @@ async fn sync_push(
     data: Input<sync::PushRequest>,
 ) -> Result<impl IntoResponse> {
     identity.active()?;
-    let req = input(data)?;
     Ok(Json(
-        sync::push(&app.db, identity.user.id, &client, &category, req.payload).await?,
+        sync::push(&app.db, identity.user.id, &client, &category, input(data)?).await?,
     ))
 }
