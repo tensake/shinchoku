@@ -600,7 +600,10 @@ pub(crate) async fn japanese_progress(
             identity.user.progress_preset
         }
     });
-    let preset = progress::preset(&key)?;
+    let miiru_grammar = query
+        .remove("miiru_grammar")
+        .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "yes"));
+    let preset = progress::effective_preset(progress::preset(&key)?, miiru_grammar);
     let result = if query.is_empty() {
         progress::from_events(&app.db, identity.user.id, preset).await?
     } else {

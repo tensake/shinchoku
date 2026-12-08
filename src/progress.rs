@@ -91,6 +91,64 @@ pub const PRESETS: &[Preset] = &[
     },
 ];
 
+/// `viiset` preset variant when Miiru Grammar Trainer events are recorded (`source = 'miiru'`).
+/// Increases Grammar weight to 10% and rebalances Vocabulary (42%) and Immersion (38%).
+pub const VIISET_MIIRU_GRAMMAR: Preset = Preset {
+    key: "viiset",
+    version: 1,
+    metrics: &[
+        Definition {
+            key: "vocabulary",
+            unit: "count",
+            target: 10000,
+            weight: 42,
+            event_metrics: &["vocabulary"],
+        },
+        Definition {
+            key: "immersion",
+            unit: "hours",
+            target: 1500,
+            weight: 38,
+            event_metrics: &["watch_time", "read_time", "listen_time"],
+        },
+        Definition {
+            key: "output",
+            unit: "hours",
+            target: 100,
+            weight: 10,
+            event_metrics: &["speak_time", "write_time"],
+        },
+        Definition {
+            key: "grammar",
+            unit: "percentage",
+            target: 100,
+            weight: 10,
+            event_metrics: &["grammar"],
+        },
+    ],
+};
+
+pub fn effective_preset(base: &'static Preset, miiru_grammar: bool) -> &'static Preset {
+    if miiru_grammar && base.key == "viiset" {
+        &VIISET_MIIRU_GRAMMAR
+    } else {
+        base
+    }
+}
+
+pub async fn has_miiru_grammar(db: &PgPool, user: Uuid) -> Result<bool> {
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS (
+            SELECT 1 FROM events
+            WHERE user_id = $1 AND language = 'ja' AND metric = 'grammar' AND source = 'miiru'
+        )",
+    )
+    .bind(user)
+    .fetch_one(db)
+    .await?;
+    Ok(exists)
+}
+
 pub fn preset(key: &str) -> Result<&'static Preset> {
     PRESETS
         .iter()
@@ -210,7 +268,7 @@ pub fn calculate(
     })
 }
 
-pub async fn from_events(db: &PgPool, user: Uuid, preset: &Preset) -> Result<Progress> {
+pub async fn from_events(db: &PgPool, user: Uuid, preset: &'static Preset) -> Result<Progress> {
     let totals = learning::totals(
         db,
         user,
@@ -220,7 +278,12 @@ pub async fn from_events(db: &PgPool, user: Uuid, preset: &Preset) -> Result<Pro
         },
     )
     .await?;
-    from_totals(&totals, preset)
+    let active_preset = if preset.key == "viiset" && has_miiru_grammar(db, user).await? {
+        &VIISET_MIIRU_GRAMMAR
+    } else {
+        preset
+    };
+    from_totals(&totals, active_preset)
 }
 
 pub fn from_totals(totals: &[learning::Total], preset: &Preset) -> Result<Progress> {
@@ -289,5 +352,28 @@ mod tests {
         let result = calculate(preset, values, true).unwrap();
         assert_eq!(result.percentage, Decimal::ONE_HUNDRED);
         assert_eq!(result.stage.stage, 34);
+    }
+
+    #[test]
+    fn viiset_miiru_grammar_uses_ten_percent_grammar_weight() {
+        let preset = effective_preset(preset("viiset").unwrap(), true);
+        let weight_sum: u16 = preset.metrics.iter().map(|m| u16::from(m.weight)).sum();
+        assert_eq!(weight_sum, 100);
+        let result = calculate(
+            preset,
+            BTreeMap::from([
+                ("vocabulary".into(), Decimal::ZERO),
+                ("immersion".into(), Decimal::ZERO),
+                ("output".into(), Decimal::ZERO),
+                ("grammar".into(), Decimal::from(50)),
+            ]),
+            true,
+        )
+        .unwrap();
+        assert_eq!(result.metrics["grammar"].weight, 10);
+        assert_eq!(result.metrics["vocabulary"].weight, 42);
+        assert_eq!(result.metrics["immersion"].weight, 38);
+        assert_eq!(result.metrics["output"].weight, 10);
+        assert_eq!(result.percentage, Decimal::new(500, 2));
     }
 }
