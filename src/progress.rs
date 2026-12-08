@@ -136,17 +136,59 @@ pub fn effective_preset(base: &'static Preset, miiru_grammar: bool) -> &'static 
     }
 }
 
-pub async fn has_miiru_grammar(db: &PgPool, user: Uuid) -> Result<bool> {
-    let exists: bool = sqlx::query_scalar(
-        "SELECT EXISTS (
-            SELECT 1 FROM events
-            WHERE user_id = $1 AND language = 'ja' AND metric = 'grammar' AND source = 'miiru'
-        )",
+/// Returns `Some(amount)` when the latest Miiru grammar event is enabled,
+/// or `None` when Miiru grammar has never been sent or was explicitly disabled
+/// (`metadata->>'enabled' = 'false'`).
+pub async fn miiru_grammar_override(db: &PgPool, user: Uuid) -> Result<Option<Decimal>> {
+    let row: Option<(Decimal, serde_json::Value)> = sqlx::query_as(
+        "SELECT amount, metadata FROM events
+         WHERE user_id = $1 AND language = 'ja' AND metric = 'grammar' AND source = 'miiru'
+         ORDER BY occurred_at DESC, id DESC
+         LIMIT 1",
     )
     .bind(user)
-    .fetch_one(db)
+    .fetch_optional(db)
     .await?;
-    Ok(exists)
+    Ok(row.and_then(|(amount, metadata)| {
+        if metadata.get("enabled").and_then(|v| v.as_bool()) == Some(false) {
+            None
+        } else {
+            Some(amount)
+        }
+    }))
+}
+
+/// Returns the latest non-Miiru (manual / external) grammar percentage snapshot.
+async fn manual_grammar_snapshot(db: &PgPool, user: Uuid) -> Result<Option<Decimal>> {
+    let amount: Option<Decimal> = sqlx::query_scalar(
+        "SELECT amount FROM events
+         WHERE user_id = $1 AND language = 'ja' AND metric = 'grammar' AND source <> 'miiru'
+         ORDER BY occurred_at DESC, id DESC
+         LIMIT 1",
+    )
+    .bind(user)
+    .fetch_optional(db)
+    .await?;
+    Ok(amount)
+}
+
+/// Resolves the active Japanese `grammar` total in `totals` based on whether Miiru grammar is
+/// currently enabled (`Some(pct)`) or disabled (restoring the latest manual non-Miiru snapshot).
+/// Returns `true` if Miiru grammar is currently enabled.
+pub async fn resolve_miiru_grammar_total(
+    db: &PgPool,
+    user: Uuid,
+    totals: &mut [learning::Total],
+) -> Result<bool> {
+    let miiru = miiru_grammar_override(db, user).await?;
+    let resolved = match miiru {
+        Some(pct) => Some(pct),
+        None => manual_grammar_snapshot(db, user).await?,
+    };
+    if let Some(grammar_total) = totals.iter_mut().find(|t| t.key == "grammar") {
+        grammar_total.value = resolved;
+    }
+    Ok(miiru.is_some())
 }
 
 pub fn preset(key: &str) -> Result<&'static Preset> {
@@ -269,7 +311,7 @@ pub fn calculate(
 }
 
 pub async fn from_events(db: &PgPool, user: Uuid, preset: &'static Preset) -> Result<Progress> {
-    let totals = learning::totals(
+    let mut totals = learning::totals(
         db,
         user,
         Filter {
@@ -278,11 +320,8 @@ pub async fn from_events(db: &PgPool, user: Uuid, preset: &'static Preset) -> Re
         },
     )
     .await?;
-    let active_preset = if preset.key == "viiset" && has_miiru_grammar(db, user).await? {
-        &VIISET_MIIRU_GRAMMAR
-    } else {
-        preset
-    };
+    let miiru_enabled = resolve_miiru_grammar_total(db, user, &mut totals).await?;
+    let active_preset = effective_preset(preset, miiru_enabled);
     from_totals(&totals, active_preset)
 }
 
