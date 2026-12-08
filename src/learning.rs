@@ -633,7 +633,7 @@ pub struct Total {
 
 pub async fn totals(db: &PgPool, user: Uuid, mut filter: Filter) -> Result<Vec<Total>> {
     filter.validate()?;
-    Ok(sqlx::query_as(
+    let mut out: Vec<Total> = sqlx::query_as(
         "WITH filtered AS (
            SELECT e.metric, e.amount, e.occurred_at, e.id, e.language, m.unit,
                   shinchoku_event_kind(e.source, e.metadata) AS kind
@@ -659,7 +659,16 @@ pub async fn totals(db: &PgPool, user: Uuid, mut filter: Filter) -> Result<Vec<T
          WHERE m.user_id = $1 AND ($2::text IS NULL OR m.key = $2)
          ORDER BY m.key"
     ).bind(user).bind(&filter.metric).bind(&filter.source).bind(&filter.language).bind(filter.start()).bind(filter.end())
-        .fetch_all(db).await?)
+        .fetch_all(db).await?;
+    if filter.source.is_none()
+        && filter.from.is_none()
+        && filter.to.is_none()
+        && filter.metric.as_deref().is_none_or(|m| m == "grammar")
+        && filter.language.as_deref().is_none_or(|l| l == "ja")
+    {
+        let _ = crate::progress::resolve_miiru_grammar_total(db, user, &mut out).await?;
+    }
+    Ok(out)
 }
 
 #[derive(Serialize, FromRow)]
