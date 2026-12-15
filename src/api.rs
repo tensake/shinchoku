@@ -706,9 +706,7 @@ async fn sync_pull(
 ) -> Result<impl IntoResponse> {
     identity.active()?;
     let since = params(query)?.since.max(0);
-    Ok(Json(
-        sync::pull(&app.db, identity.user.id, &client, since).await?,
-    ))
+    sync::pull(&app.db, identity.user.id, &client, since).await
 }
 
 async fn sync_push(

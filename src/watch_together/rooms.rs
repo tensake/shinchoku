@@ -1,11 +1,13 @@
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, HashMap},
+    sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
     Extension, Json, Router,
-    extract::{DefaultBodyLimit, Path, Query, State},
+    extract::{Path, Query, Request, State},
     http::StatusCode,
     routing::{delete, get, post},
 };
@@ -18,6 +20,9 @@ use crate::{
     App,
     error::{Error, Result},
 };
+
+mod cards;
+use cards::CardBody;
 
 const ROOM_STALE_MS: u64 = 1_800_000;
 const PARTICIPANT_STALE_MS: u64 = 300_000;
@@ -197,8 +202,12 @@ struct PausedPeerInfo {
     paused_seconds: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct SharedMinedCard {
+// Base64 normally needs no JSON unescaping, so borrow it from the upload.
+#[derive(Serialize, Deserialize)]
+struct Media<'a>(#[serde(borrow)] Cow<'a, str>);
+
+#[derive(Serialize, Deserialize)]
+struct SharedMinedCard<'a> {
     word: String,
     #[serde(default)]
     reading: Option<String>,
@@ -209,16 +218,16 @@ struct SharedMinedCard {
     sentence_translation: Option<String>,
     #[serde(default)]
     word_audio_filename: Option<String>,
-    #[serde(default)]
-    word_audio_base64: Option<String>,
+    #[serde(default, borrow)]
+    word_audio_base64: Option<Media<'a>>,
     #[serde(default)]
     audio_filename: Option<String>,
-    #[serde(default)]
-    audio_base64: Option<String>,
+    #[serde(default, borrow)]
+    audio_base64: Option<Media<'a>>,
     #[serde(default)]
     screenshot_filename: Option<String>,
-    #[serde(default)]
-    screenshot_base64: Option<String>,
+    #[serde(default, borrow)]
+    screenshot_base64: Option<Media<'a>>,
     #[serde(default)]
     screenshot_format: Option<String>,
     #[serde(default)]
@@ -245,30 +254,33 @@ struct SharedMinedCard {
     extra_fields: BTreeMap<String, String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-struct ShareMinedWordRequest {
+#[derive(Serialize, Deserialize)]
+struct ShareMinedWordRequest<'a> {
     client_id: String,
     #[serde(default)]
     miner_name: String,
-    card: SharedMinedCard,
+    #[serde(borrow)]
+    card: SharedMinedCard<'a>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 struct SharedMinedWordEvent {
     event_id: u64,
     miner_client_id: String,
     miner_name: String,
-    card: SharedMinedCard,
+    #[serde(skip)]
+    card: CardBody,
     created_ms: u64,
 }
 
 #[derive(Debug, Clone)]
 struct StoredMinedEvent {
-    event: SharedMinedWordEvent,
+    event: Arc<SharedMinedWordEvent>,
+    is_pos_beacon: bool,
     bytes: usize,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Serialize)]
 struct SyncRoomResponse {
     room_id: String,
     participant_count: usize,
@@ -278,8 +290,8 @@ struct SyncRoomResponse {
     recommended_playback_rate: Option<f64>,
     peers_paused_over_20s: Vec<PausedPeerInfo>,
     latest_event_id: u64,
-    new_mined_events: Vec<SharedMinedWordEvent>,
-    #[serde(default)]
+    #[serde(skip)]
+    new_mined_events: Vec<Arc<SharedMinedWordEvent>>,
     participants: Vec<RoomParticipantInfo>,
 }
 
@@ -787,11 +799,10 @@ impl RoomRegistry {
     fn push_mined_event(
         &mut self,
         room_id: &str,
-        req: ShareMinedWordRequest,
-        bytes: usize,
+        req: cards::Prepared,
         owner: Uuid,
         now: u64,
-    ) -> Result<SharedMinedWordEvent> {
+    ) -> Result<Arc<SharedMinedWordEvent>> {
         self.prune(now);
         let Some(room) = self.rooms.get_mut(room_id) else {
             return Err(Error::missing());
@@ -808,26 +819,25 @@ impl RoomRegistry {
             req.miner_name.trim().to_string()
         };
 
-        let is_pos_beacon = req.card.word == "__wt_pos__";
-        if is_pos_beacon {
+        if req.is_pos_beacon {
             let cid = &req.client_id;
-            room.mined_events.retain(|stored| {
-                !(stored.event.miner_client_id == *cid && stored.event.card.word == "__wt_pos__")
-            });
+            room.mined_events
+                .retain(|stored| !(stored.event.miner_client_id == *cid && stored.is_pos_beacon));
         }
 
         let event_id = room.next_event_id;
         room.next_event_id += 1;
-        let event = SharedMinedWordEvent {
+        let event = Arc::new(SharedMinedWordEvent {
             event_id,
             miner_client_id: req.client_id,
             miner_name,
             card: req.card,
             created_ms: now,
-        };
+        });
         room.mined_events.push(StoredMinedEvent {
             event: event.clone(),
-            bytes,
+            is_pos_beacon: req.is_pos_beacon,
+            bytes: req.bytes,
         });
         let mut retained_bytes = 0;
         let retained = room
@@ -894,10 +904,7 @@ pub(super) fn routes() -> Router<App> {
         .route("/rooms", get(list_rooms).post(create_room))
         .route("/rooms/{room_id}/join", post(join_room))
         .route("/rooms/{room_id}/sync", post(sync_room))
-        .route(
-            "/rooms/{room_id}/mined",
-            post(share_mined).layer(DefaultBodyLimit::max(32 * 1024 * 1024)),
-        )
+        .route("/rooms/{room_id}/mined", post(share_mined))
         .route("/rooms/{room_id}", delete(leave_room))
 }
 
@@ -960,34 +967,30 @@ async fn sync_room(
     Extension(owner): Extension<Uuid>,
     Path(room_id): Path<String>,
     Json(req): Json<SyncRoomRequest>,
-) -> Result<Json<SyncRoomResponse>> {
-    app.watch_together
-        .rooms
-        .lock()
-        .unwrap()
-        .sync_room(&room_id, req, owner, now_ms())
-        .map(Json)
+) -> Result<axum::response::Response> {
+    let sync =
+        app.watch_together
+            .rooms
+            .lock()
+            .unwrap()
+            .sync_room(&room_id, req, owner, now_ms())?;
+    cards::sync_response(sync)
 }
 
 async fn share_mined(
     State(app): State<App>,
     Extension(owner): Extension<Uuid>,
     Path(room_id): Path<String>,
-    Json(req): Json<ShareMinedWordRequest>,
-) -> Result<Json<SharedMinedWordEvent>> {
-    let bytes = serde_json::to_vec(&req).map_err(Error::internal)?.len();
-    if bytes > MAX_MINED_BYTES_PER_ROOM {
-        return Err(Error::new(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            "The mined card is too large",
-        ));
-    }
-    app.watch_together
-        .rooms
-        .lock()
-        .unwrap()
-        .push_mined_event(&room_id, req, bytes, owner, now_ms())
-        .map(Json)
+    req: Request,
+) -> Result<axum::response::Response> {
+    let prepared = cards::prepare(req).await?;
+    let event = app.watch_together.rooms.lock().unwrap().push_mined_event(
+        &room_id,
+        prepared,
+        owner,
+        now_ms(),
+    )?;
+    Ok(cards::event_response(event))
 }
 
 #[derive(Deserialize)]
@@ -1077,15 +1080,17 @@ mod tests {
             .create_or_update_room(create_request("host".into()), host, 0)
             .unwrap()
             .room_id;
-        let request: ShareMinedWordRequest = serde_json::from_value(json!({
+        let request = json!({
             "client_id": "host",
             "card": { "word": "example", "sentence": "An example." }
-        }))
-        .unwrap();
+        })
+        .to_string();
 
         for _ in 0..5 {
+            let mut prepared = cards::encode(request.as_bytes()).unwrap();
+            prepared.bytes = 32 * 1024 * 1024;
             registry
-                .push_mined_event(&room_id, request.clone(), 32 * 1024 * 1024, host, 0)
+                .push_mined_event(&room_id, prepared, host, 0)
                 .unwrap();
         }
         let retained = &registry.rooms[&room_id].mined_events;

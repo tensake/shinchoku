@@ -196,6 +196,33 @@ async fn client_sync_revision_order_and_conflicts(db: PgPool) {
     assert_eq!(delta["categories"]["study"]["payload"]["value"], value);
     assert!(delta["categories"].get("settings").is_none());
 
+    let snapshot = json!({"entries": [{"word": "進捗", "note": "\"}\n"}, null, true]});
+    for (payload, status) in [
+        (json!([1, 2]), StatusCode::BAD_REQUEST),
+        (snapshot.clone(), StatusCode::OK),
+    ] {
+        expect(
+            api(
+                &app,
+                Method::PUT,
+                settings,
+                Some(LEARNER),
+                Some(json!({"expected_revision": 2, "payload": payload})),
+            )
+            .await,
+            status,
+        )
+        .await;
+    }
+    let full = json_body(
+        api(&app, Method::GET, "/api/v1/sync/miiru", Some(LEARNER), None).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(full["latest_revision"], 4);
+    assert_eq!(full["categories"]["settings"]["payload"], snapshot);
+    assert_eq!(full["categories"]["study"]["payload"]["value"], value);
+
     let other_account = json_body(
         api(&app, Method::GET, "/api/v1/sync/miiru", Some(ADMIN), None).await,
         StatusCode::OK,
@@ -2627,11 +2654,20 @@ async fn watch_together_uses_accounts_for_room_operations(db: PgPool) {
         StatusCode::FORBIDDEN,
     )
     .await;
-    expect(
+    let shared = json_body(
         api(&app, Method::POST, &mined, Some(ADMIN), Some(card)).await,
         StatusCode::OK,
     )
     .await;
+    assert_eq!(shared["card"]["screenshot_base64"], screenshot);
+    let small = json!({"client_id": "host", "card": {"word": "次", "sentence": "\"次\""}});
+    let second = json_body(
+        api(&app, Method::POST, &mined, Some(ADMIN), Some(small)).await,
+        StatusCode::OK,
+    )
+    .await;
+    let mut caught_up = guest_sync.clone();
+    caught_up["last_event_id"] = second["event_id"].clone();
     let heartbeat = json_body(
         api(&app, Method::POST, &sync, Some(LEARNER), Some(guest_sync)).await,
         StatusCode::OK,
@@ -2639,10 +2675,13 @@ async fn watch_together_uses_accounts_for_room_operations(db: PgPool) {
     .await;
     assert_eq!(heartbeat["participant_count"], 2);
     assert!(heartbeat["recommended_playback_rate"].as_f64().unwrap() > 1.0);
-    assert_eq!(
-        heartbeat["new_mined_events"][0]["card"]["screenshot_base64"],
-        screenshot
-    );
+    assert_eq!(heartbeat["new_mined_events"], json!([shared, second]));
+    let heartbeat = json_body(
+        api(&app, Method::POST, &sync, Some(LEARNER), Some(caught_up)).await,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(heartbeat["new_mined_events"], json!([]));
 
     change(&app, LEARNER, "rotated learner password").await;
     expect(

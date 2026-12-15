@@ -89,7 +89,6 @@ pub async fn configure(app: &App, identity: &Identity, value: Configure) -> Resu
         return Err(Error::bad("Invalid client encryption credentials"));
     }
 
-    let _permit = app.hash_slots.acquire().await.map_err(Error::internal)?;
     let hash = auth::hash_password(value.credential).await?;
     let mut tx = app.db.begin().await?;
     let result = sqlx::query(
