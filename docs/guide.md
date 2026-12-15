@@ -20,7 +20,13 @@ Use **Settings** to change your display name, dashboard language, Japanese progr
 
 Public sharing is off by default. When enabled, anyone with `/share/{account_uuid}` can see your display name, dashboard language, and metric totals for that language, including custom metric labels. Disable sharing to withdraw the link. Account administrators can inspect private learning statistics.
 
-### Telemetry
+## Watch Together
+
+Each viewer needs a separate account on the same Shinchoku server. In Miiru,
+enter your credentials under **Settings → Shinchoku**, then choose
+**Settings → Watch together → Test Connection** before joining a room.
+
+## Telemetry
 
 Open **Telemetry** to see recorded active time, pauses, and mined terms. Filter by client, event kind, language, or UTC date. Choose a client or resource for a narrower view and an event to see its details. Sources can send events using the [Telemetry API](/docs/telemetry).
 

@@ -73,7 +73,8 @@ pub async fn dashboard(
     let (mut totals, series, page) = tokio::try_join!(totals, series, page)?;
     let japanese = if user.language == "ja" {
         let base_preset = progress::preset(&user.progress_preset)?;
-        let miiru_grammar = progress::resolve_miiru_grammar_total(&app.db, user.id, &mut totals).await?;
+        let miiru_grammar =
+            progress::resolve_miiru_grammar_total(&app.db, user.id, &mut totals).await?;
         Some(progress::from_totals(
             &totals,
             progress::effective_preset(base_preset, miiru_grammar),

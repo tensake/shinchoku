@@ -1,6 +1,10 @@
 [package]
 name = "shinchoku"
-version = "0.1.0"
+version = "0.1.1"
+description = "Self-hosted language learning dashboard and API for Anki, Miiru and custom study tools"
+repository = "https://github.com/tensake/shinchoku"
+readme = "README.md"
+publish = false
 edition = "2024"
 rust-version = "1.94"
 license = "GPL-3.0-only"

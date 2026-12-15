@@ -1,5 +1,39 @@
 # Server setup
 
+## Local setup
+
+For a local database with Docker, use the following development credentials
+on loopback only. The named volume keeps your data between restarts.
+
+```sh
+docker run --name shinchoku-db -d \
+  -p 127.0.0.1:5432:5432 \
+  -e POSTGRES_USER=shinchoku \
+  -e POSTGRES_PASSWORD=local-dev-password \
+  -e POSTGRES_DB=shinchoku \
+  -v shinchoku-db:/var/lib/postgresql/data postgres:17-bookworm
+docker exec shinchoku-db pg_isready -U shinchoku -d shinchoku
+```
+
+Repeat the last command until PostgreSQL accepts connections. From the
+extracted Linux release directory, copy `.env.example` to `.env` and
+run `./shinchoku`. From a source checkout, use `cargo run --locked`
+with Rust 1.94 or newer. Open [localhost:1040](http://localhost:1040).
+The dashboard, documentation and migrations are built into the executable.
+
+On Linux you can also build the server container from the source checkout.
+With the database above running on the same host and `.env` configured:
+
+```sh
+docker build -t shinchoku-local .
+docker run --name shinchoku --network host --env-file .env shinchoku-local
+```
+
+For development, `cargo test --locked` runs the database-free suite.
+To include integration tests, set `DATABASE_URL` to a **disposable** PostgreSQL
+instance with permission to create and drop databases, then run
+`cargo test --locked -- --include-ignored`. Run one suite at a time per instance.
+
 ## Administration
 
 The initial account is named `admin`. Keep startup logs private because the initial password is printed once. Administration can create learner accounts, inspect their totals and recent activity, or permanently delete an account and its events. The bootstrap administrator cannot be deleted. Give the learner their temporary password through a private channel. Shinchoku requires them to replace it before using dashboard or API features.

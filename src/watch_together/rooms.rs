@@ -441,7 +441,7 @@ impl RoomRegistry {
     fn list_rooms(&mut self, now: u64) -> Vec<RoomSummary> {
         self.prune(now);
         let mut out: Vec<_> = self.rooms.values().map(|r| r.summary(now)).collect();
-        out.sort_by(|a, b| b.updated_ms.cmp(&a.updated_ms));
+        out.sort_by_key(|room| std::cmp::Reverse(room.updated_ms));
         out
     }
 

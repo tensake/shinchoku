@@ -1,52 +1,55 @@
-# Shinchoku
+<p align="center">
+  <img src="docs/images/mark.png" width="84" alt="進捗">
+</p>
+<h1 align="center">Shinchoku</h1>
+<p align="center">
+  <strong>See how your daily study adds up.</strong><br>
+  A self-hosted language learning dashboard for Anki, Miiru and your own tools.
+</p>
+<p align="center">
+  <a href="https://github.com/tensake/shinchoku/releases/latest">Download</a> ·
+  <a href="#quick-start">Quick start</a> ·
+  <a href="docs/guide.md">Guide</a> ·
+  <a href="docs/server.md">Server setup</a> ·
+  <a href="docs/api.md">REST API</a>
+</p>
 
-Shinchoku collects learning metrics and telemetry from tools such as Anki and miiru. It provides a web dashboard and a versioned API for recording events and querying learning totals. It also hosts Watch Together rooms for Miiru.
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/dashboard.png">
+  <img src="docs/images/showcase.gif" width="100%" alt="Shinchoku switches from new vocabulary to hours watched, then shows the Jōyō kanji grid colored by Anki review interval.">
+</picture>
 
-## Run locally
+How many new words did you learn this week? Which kanji are sticking?
+Shinchoku puts Anki reviews, time spent watching in Miiru and study sessions
+you log by hand on the same timeline.
 
-Use Rust 1.94 or newer and a PostgreSQL database. To start a local database with Docker:
+- **Compare days or months.** Switch metrics on the weekly chart or follow
+  a running total from your first import.
+- **Explore all 2,136 Jōyō kanji.** Color each character by its longest
+  Anki review interval, sort by maturity and save the grid as a PNG.
+- **Study together.** Give each learner an account on your server and
+  join a Watch Together room in Miiru.
+
+## Quick start
+
+Download the [Linux archive](https://github.com/tensake/shinchoku/releases/latest)
+for your CPU and extract it. From the extracted directory, point Shinchoku at
+an empty PostgreSQL database you own:
 
 ```sh
-docker run --name shinchoku-db -d \
-  -p 127.0.0.1:5432:5432 \
-  -e POSTGRES_USER=shinchoku \
-  -e POSTGRES_PASSWORD=local-dev-password \
-  -e POSTGRES_DB=shinchoku \
-  -v shinchoku-db:/var/lib/postgresql/data postgres:17
+export DATABASE_URL='postgres://user:password@127.0.0.1:5432/shinchoku'
+./shinchoku
 ```
 
-Save this in `.env` in the repository root after PostgreSQL is ready:
+Need a database? [Start PostgreSQL with Docker](docs/server.md#local-setup).
+To build from source, use Rust 1.94+ and run `cargo run --locked` instead.
 
-```dotenv
-DATABASE_URL=postgres://shinchoku:local-dev-password@127.0.0.1:5432/shinchoku
-```
+Open **[localhost:1040](http://localhost:1040)**. Sign in as `admin` with the
+temporary password printed on first startup. Change it, create a learner in
+**Administration**, then sign in as that learner and log your first session
+under **Entries → Add activity**.
 
-Run `cargo run --locked` from the repository root. An exported `DATABASE_URL` takes precedence over `.env`. Wait for the server to say it is listening, then open [Shinchoku](http://localhost:1040). On first startup, the server applies migrations and prints a randomly generated temporary password for `admin` to standard error. Sign in, replace the temporary password, then open **Administration** to provision learners.
+---
 
-- [Usage guide](docs/guide.md)
-- [Server setup](docs/server.md)
-- [REST API and integration guide](docs/api.md)
-- [Telemetry API](docs/telemetry.md)
-- All guides are available at [`/docs`](http://localhost:1040/docs) on the running server.
-
-## Watch Together
-
-In Miiru, configure your account under **Settings → Shinchoku**, then select **Test Connection** under **Settings → Watch together**. Users who want to watch together connect to the same Shinchoku server with their own accounts.
-
-See the [Watch Together API](docs/api.md#watch-together) for the endpoints and authentication.
-
-## Test
-
-```sh
-cargo test --locked
-DATABASE_URL='postgres://shinchoku:local-dev-password@127.0.0.1:5432/shinchoku' \
-  cargo test --locked --test http -- --ignored
-```
-
-The ignored HTTP tests require a disposable PostgreSQL instance with permission to create and drop test databases.
-
-The interface uses [Lucide](https://lucide.dev/) icons under the terms in [assets/LUCIDE-LICENSE](assets/LUCIDE-LICENSE).
-
-The Japanese wordmark uses a two-glyph subset of Zen Old Mincho Bold. See [assets/ZEN-OLD-MINCHO-LICENSE](assets/ZEN-OLD-MINCHO-LICENSE).
-
-The Jōyō grid follows the [2010 index published by Japan’s Agency for Cultural Affairs](https://www.bunka.go.jp/kokugo_nihongo/sisaku/joho/joho/kijun/naikaku/kanji/joyokanjisakuin/index.html).
+[Telemetry API](docs/telemetry.md) · [Changelog](CHANGELOG.md) ·
+[GPL-3.0](LICENSE) · [Credits](docs/credits.md)

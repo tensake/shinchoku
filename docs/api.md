@@ -103,11 +103,17 @@ GET /api/v1/progress/japanese?preset=tenset&vocabulary=7500&kanji=1068&grammar=4
 | `tenset` | 15,000 vocabulary, 2,136 kanji, 100% grammar | 82%, 11%, 7% |
 | `viiset` | 10,000 vocabulary, 1,500 hours of immersion, 100 hours of output, 100% grammar | 45%, 40%, 10%, 5% |
 
+When the latest Japanese `grammar` event from `miiru` is enabled, the saved
+grammar total for progress comes from Miiru Grammar Trainer. The `viiset`
+weights become 42% vocabulary, 38% immersion, 10% output and 10% grammar.
+Send a Miiru grammar event with `metadata.enabled` set to `false` to return
+to the latest non-Miiru grammar snapshot and the standard weights.
+
 Each contribution equals its weight multiplied by the current amount divided by its target, with current capped at the target. The server rounds the weighted sum to two decimal places. Stages advance every three percentage points, with stage 34 starting at 99%. Viiset immersion sums watching, reading and listening hours. Output sums speaking and writing hours. Use one activity metric per timed session to avoid double-counting.
 
 ### Anki kanji maturity
 
-`POST /api/v1/anki/kanji-maturity` replaces the account's current snapshot for the supplied collection and Japanese language. Send `collection_id` (a UUID), `language` (such as `ja`), `revision` (the learning data revision returned by `GET /api/v1/me`), and `intervals` (an object mapping each single kanji to its best interval in days). Use 0 for a card in learning or relearning. An empty object clears that collection's snapshot. The server returns 204 on success and 409 if private logs are enabled or the account's learning data revision changed.
+`POST /api/v1/anki/kanji-maturity` replaces the account's current snapshot for the supplied collection and Japanese language. Send `collection_id` (a UUID), `language` (such as `ja`), `revision` (the `learning_data_revision` returned by `GET /api/v1/me`), and `intervals` (an object mapping each single kanji to its best interval in days). Use 0 for a card in learning or relearning. An empty object clears that collection's snapshot. The server returns 204 on success and 409 if private logs are enabled or the account's learning data revision changed.
 
 ### Client integration
 

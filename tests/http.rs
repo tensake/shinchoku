@@ -2505,6 +2505,7 @@ async fn self_service_deletion_and_atomic_anki_reconciliation(db: PgPool) {
 }
 
 #[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
 async fn watch_together_uses_accounts_for_room_operations(db: PgPool) {
     let app = app(db).await;
     let rooms = "/api/v1/watch-together/rooms";
