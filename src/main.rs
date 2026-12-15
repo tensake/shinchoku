@@ -4,6 +4,14 @@ use shinchoku::{Config, initialize, serve};
 use sqlx::postgres::PgPoolOptions;
 
 fn main() -> ExitCode {
+    // Otherwise glibc raises its mmap threshold after the first Argon2 hash,
+    // leaving subsequent 19 MiB buffers resident in thread-local arenas.
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    // SAFETY: set the allocator policy before starting any runtime threads.
+    unsafe {
+        libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024);
+    }
+
     match load_local_env().and_then(|()| run()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -13,8 +21,16 @@ fn main() -> ExitCode {
     }
 }
 
-#[tokio::main]
-async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    // Avoid a separate set of allocator and runtime caches per logical CPU.
+    let mut runtime = tokio::runtime::Builder::new_multi_thread();
+    if std::env::var_os("TOKIO_WORKER_THREADS").is_none() {
+        runtime.worker_threads(2);
+    }
+    runtime.enable_all().build()?.block_on(start())
+}
+
+async fn start() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let database_url = match std::env::var("DATABASE_URL") {
         Ok(url) if !url.trim().is_empty() => url,
         Ok(_) | Err(std::env::VarError::NotPresent) => {

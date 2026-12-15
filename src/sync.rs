@@ -1,10 +1,13 @@
-use std::collections::BTreeMap;
-
-use axum::http::StatusCode;
+use axum::{
+    body::{Body, Bytes},
+    http::{StatusCode, header},
+    response::{IntoResponse, Response},
+};
 use chrono::{DateTime, Utc};
+use futures_util::{TryStreamExt, stream};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
-use sqlx::{FromRow, PgPool};
+use serde_json::value::RawValue;
+use sqlx::{Connection, FromRow, PgPool};
 use uuid::Uuid;
 
 use crate::error::{Error, Result};
@@ -30,20 +33,16 @@ pub struct PullQuery {
 #[serde(deny_unknown_fields)]
 pub struct PushRequest {
     pub expected_revision: i64,
-    pub payload: Value,
+    // Snapshots are opaque: keep validated JSON instead of allocating a
+    // separate tree of maps, arrays and strings for every category.
+    pub payload: Box<RawValue>,
 }
 
 #[derive(Serialize)]
-pub struct CategorySnapshot {
-    pub revision: i64,
-    pub updated_at: DateTime<Utc>,
-    pub payload: Value,
-}
-
-#[derive(Serialize)]
-pub struct PullResponse {
-    pub latest_revision: i64,
-    pub categories: BTreeMap<String, CategorySnapshot>,
+struct CategorySnapshot {
+    revision: i64,
+    updated_at: DateTime<Utc>,
+    payload: Box<RawValue>,
 }
 
 #[derive(Serialize)]
@@ -57,44 +56,56 @@ pub struct PushResponse {
 struct SyncRow {
     category: String,
     revision: i64,
-    payload: Option<Value>,
+    payload: Option<Box<RawValue>>,
     updated_at: DateTime<Utc>,
 }
 
-pub async fn pull(db: &PgPool, user: Uuid, client: &str, since: i64) -> Result<PullResponse> {
+pub async fn pull(db: &PgPool, user: Uuid, client: &str, since: i64) -> Result<Response> {
     if !valid_segment(client) {
         return Err(Error::bad("Invalid sync client."));
     }
-    let rows: Vec<SyncRow> = sqlx::query_as(
+    let mut rows = sqlx::query_as::<_, SyncRow>(
         "SELECT category, revision, CASE WHEN revision > $3 THEN payload END AS payload, updated_at
          FROM client_sync_state
-         WHERE user_id = $1 AND client = $2",
+         WHERE user_id = $1 AND client = $2 ORDER BY category",
     )
     .bind(user)
     .bind(client)
     .bind(since)
-    .fetch_all(db)
-    .await?;
+    .fetch(db);
 
+    // Encode one category at a time. Release the connection before sending
+    // to a slow client, without building another combined JSON buffer.
     let mut latest_revision = 0_i64;
-    let mut categories = BTreeMap::new();
-    for row in rows {
+    let mut chunks = vec![Bytes::from_static(br#"{"categories":{"#)];
+    while let Some(row) = rows.try_next().await? {
         latest_revision = latest_revision.max(row.revision);
         if let Some(payload) = row.payload {
-            categories.insert(
-                row.category,
-                CategorySnapshot {
-                    revision: row.revision,
-                    updated_at: row.updated_at,
-                    payload,
-                },
-            );
+            let mut chunk = Vec::with_capacity(payload.get().len() + 160);
+            if chunks.len() > 1 {
+                chunk.push(b',');
+            }
+            serde_json::to_writer(&mut chunk, &row.category).map_err(Error::internal)?;
+            chunk.push(b':');
+            let snapshot = CategorySnapshot {
+                revision: row.revision,
+                updated_at: row.updated_at,
+                payload,
+            };
+            serde_json::to_writer(&mut chunk, &snapshot).map_err(Error::internal)?;
+            chunks.push(Bytes::from(chunk));
         }
     }
-    Ok(PullResponse {
-        latest_revision,
-        categories,
-    })
+    chunks.push(Bytes::from(format!(
+        "}},\"latest_revision\":{latest_revision}}}"
+    )));
+    Ok((
+        [(header::CONTENT_TYPE, "application/json")],
+        Body::from_stream(stream::iter(
+            chunks.into_iter().map(Ok::<_, std::convert::Infallible>),
+        )),
+    )
+        .into_response())
 }
 
 pub async fn push(
@@ -110,7 +121,7 @@ pub async fn push(
     if request.expected_revision < 0 {
         return Err(Error::bad("Expected revision must be nonnegative."));
     }
-    if !request.payload.is_object() {
+    if !request.payload.get().starts_with('{') {
         return Err(Error::bad("Sync payload must be a JSON object."));
     }
 
@@ -162,8 +173,18 @@ pub async fn push(
     .bind(request.payload)
     .bind(MAX_PAYLOAD_BYTES)
     .fetch_optional(&mut *tx)
-    .await?
+    .await
+    .map_err(|error| match &error {
+        sqlx::Error::Database(db)
+            if matches!(db.code().as_deref(), Some("22P02" | "22P05" | "22003")) =>
+        {
+            Error::bad("Invalid sync payload.")
+        }
+        _ => Error::from(error),
+    })?
     .ok_or_else(|| Error::new(StatusCode::PAYLOAD_TOO_LARGE, "Sync payload exceeds 2 MiB."))?;
+    // Don't keep a multi-MiB write buffer on every pooled connection.
+    tx.shrink_buffers();
     tx.commit().await?;
 
     Ok(PushResponse {

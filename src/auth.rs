@@ -16,6 +16,7 @@ use chrono::{DateTime, Utc};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use sqlx::{FromRow, PgConnection};
+use tokio::sync::Semaphore;
 use uuid::Uuid;
 
 use crate::{
@@ -27,6 +28,9 @@ use crate::{
 const FAILURE_LIMIT: i64 = 10;
 const SESSION_SECONDS: u64 = 7 * 24 * 3600;
 const ADMIN: &str = "admin";
+// Each Argon2 operation needs 19 MiB. Acquire before opening a transaction
+// and move the permit into the blocking task so cancellation can't release it early.
+static HASH_SLOT: Semaphore = Semaphore::const_new(1);
 
 #[derive(Clone, Serialize, FromRow)]
 pub struct Profile {
@@ -198,7 +202,9 @@ pub fn random_secret() -> Result<String> {
 }
 
 pub async fn hash_password(password: String) -> Result<String> {
+    let permit = HASH_SLOT.acquire().await.map_err(Error::internal)?;
     tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let mut salt = [0; 16];
         getrandom::fill(&mut salt).map_err(Error::internal)?;
         let salt = SaltString::encode_b64(&salt).map_err(Error::internal)?;
@@ -246,7 +252,7 @@ pub async fn authenticate(
     username: &str,
     password: String,
 ) -> Result<Identity> {
-    let _permit = app.hash_slots.acquire().await.map_err(Error::internal)?;
+    let permit = HASH_SLOT.acquire().await.map_err(Error::internal)?;
     let mut tx = app.db.begin().await?;
     let address = address.to_string();
     sqlx::query("SELECT pg_advisory_xact_lock(1040, hashtext($1))")
@@ -284,6 +290,7 @@ pub async fn authenticate(
         .as_ref()
         .is_some_and(|a| a.profile.client_salt.is_none() || is_client_credential(&password));
     let (valid, recovery) = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
         let valid = verify(&password, &hash) && credential_matches_mode;
         let recovery = !valid && recovery_hash.is_some_and(|hash| verify(&password, &hash));
         (valid, recovery)
@@ -382,7 +389,6 @@ pub async fn create_account(
     }
     validate_name(name)?;
     validate_password(&password)?;
-    let _permit = app.hash_slots.acquire().await.map_err(Error::internal)?;
     let hash = hash_password(password).await?;
     let mut tx = app.db.begin().await?;
     let account = insert_account(&mut tx, username, name.trim(), &hash, false).await?;
@@ -415,7 +421,6 @@ pub async fn change_password(
     if verified.user.credential_version != identity.user.credential_version {
         return Err(Error::unauthorized());
     }
-    let _permit = app.hash_slots.acquire().await.map_err(Error::internal)?;
     let hash = hash_password(password).await?;
     let mut tx = app.db.begin().await?;
     let result = sqlx::query(

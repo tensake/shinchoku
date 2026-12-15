@@ -9,6 +9,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use chrono::{DateTime, Utc};
+use futures_util::TryStreamExt;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 use tokio_util::io::ReaderStream;
@@ -201,23 +202,29 @@ async fn export_rows(app: &App, user: Uuid, sender: &mpsc::Sender<ZipItem>) -> R
         &crate::schedules::list(&mut tx, user).await?,
     )
     .await?;
-    export_event_log(&mut tx, user, sender, "events.ndjson",
-        "SELECT * FROM events WHERE user_id = $1 AND ($2::timestamptz IS NULL OR (occurred_at, id) < ($2, $3))
-         ORDER BY occurred_at DESC, id DESC LIMIT 200",
-        |event: &Event| (event.occurred_at, event.id)).await?;
-    export_event_log(&mut tx, user, sender, "telemetry.ndjson",
-        "SELECT * FROM telemetry_events WHERE user_id = $1 AND ($2::timestamptz IS NULL OR (occurred_at, id) < ($2, $3))
-         ORDER BY occurred_at DESC, id DESC LIMIT 200",
-        |event: &telemetry::Event| (event.data.occurred_at, event.id)).await?;
-    export_event_log(
+    export_event_log::<Event>(
+        &mut tx,
+        user,
+        sender,
+        "events.ndjson",
+        "SELECT * FROM events WHERE user_id = $1 ORDER BY occurred_at DESC, id DESC",
+    )
+    .await?;
+    export_event_log::<telemetry::Event>(
+        &mut tx,
+        user,
+        sender,
+        "telemetry.ndjson",
+        "SELECT * FROM telemetry_events WHERE user_id = $1 ORDER BY occurred_at DESC, id DESC",
+    )
+    .await?;
+    export_event_log::<crate::private_logs::Record>(
         &mut tx,
         user,
         sender,
         "private-logs.ndjson",
         "SELECT id,external_id,nonce,ciphertext,created_at FROM private_logs
-         WHERE user_id = $1 AND ($2::timestamptz IS NULL OR (created_at, id) < ($2, $3))
-         ORDER BY created_at DESC, id DESC LIMIT 200",
-        |record: &crate::private_logs::Record| (record.created_at, record.id),
+         WHERE user_id = $1 ORDER BY created_at DESC, id DESC",
     )
     .await?;
     tx.commit().await?;
@@ -230,29 +237,23 @@ async fn export_event_log<T>(
     sender: &mpsc::Sender<ZipItem>,
     filename: &'static str,
     sql: &'static str,
-    key: impl Fn(&T) -> (DateTime<Utc>, Uuid),
 ) -> Result<()>
 where
     T: for<'row> FromRow<'row, sqlx::postgres::PgRow> + Send + Unpin + Serialize,
 {
     send(sender, ZipItem::Start(filename)).await?;
-    let mut cursor: Option<(DateTime<Utc>, Uuid)> = None;
-    loop {
-        let events: Vec<T> = sqlx::query_as(sql)
-            .bind(user)
-            .bind(cursor.map(|(time, _)| time))
-            .bind(cursor.map(|(_, id)| id))
-            .fetch_all(&mut *conn)
-            .await?;
-        let Some(last) = events.last() else {
-            break;
-        };
-        cursor = Some(key(last));
-        let mut data = Vec::new();
-        for event in events {
-            serde_json::to_writer(&mut data, &event).map_err(Error::internal)?;
-            data.push(b'\n');
+    // Limit queued data by bytes, not row count: a single encrypted log
+    // can be 90 KB, and several chunks may be waiting for compression.
+    let mut events = sqlx::query_as::<_, T>(sql).bind(user).fetch(conn);
+    let mut data = Vec::new();
+    while let Some(event) = events.try_next().await? {
+        serde_json::to_writer(&mut data, &event).map_err(Error::internal)?;
+        data.push(b'\n');
+        if data.len() >= 64 * 1024 {
+            send(sender, ZipItem::Data(std::mem::take(&mut data))).await?;
         }
+    }
+    if !data.is_empty() {
         send(sender, ZipItem::Data(data)).await?;
     }
     Ok(())

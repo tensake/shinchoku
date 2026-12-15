@@ -31,7 +31,6 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use sqlx::PgPool;
-use tokio::sync::Semaphore;
 
 pub struct Config {
     pub public_origin: String,
@@ -48,7 +47,6 @@ pub struct App {
     trusted_proxy: Option<IpAddr>,
     recovery_hash: Option<Arc<str>>,
     dummy_hash: Arc<str>,
-    hash_slots: Arc<Semaphore>,
 }
 
 pub async fn initialize(
@@ -110,7 +108,6 @@ pub async fn initialize(
         trusted_proxy: config.trusted_proxy,
         recovery_hash,
         dummy_hash: dummy_hash.into(),
-        hash_slots: Arc::new(Semaphore::new(4)),
     };
     auth::bootstrap(&app).await?;
     Ok(app)
