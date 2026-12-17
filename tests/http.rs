@@ -277,6 +277,70 @@ async fn client_sync_limits_categories_across_clients(db: PgPool) {
 
 #[sqlx::test(migrations = false)]
 #[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
+async fn backup_preserves_large_private_logs_in_order(db: PgPool) {
+    let app = app(db.clone()).await;
+    change(&app, ("admin", RECOVERY), ADMIN.1).await;
+    let learner = create(&app, INITIAL.0, INITIAL.1).await;
+    let user = uuid::Uuid::parse_str(learner["id"].as_str().unwrap()).unwrap();
+    change(&app, INITIAL, LEARNER.1).await;
+    sqlx::query("UPDATE accounts SET private_logs_enabled = true WHERE id = $1")
+        .bind(user)
+        .execute(&db)
+        .await
+        .unwrap();
+
+    // A single encrypted line can exceed the 64 KiB queue threshold. Identical
+    // timestamps also exercise the UUID tie-break across many queued chunks.
+    sqlx::query(
+        "INSERT INTO private_logs (id, user_id, external_id, nonce, ciphertext, created_at)
+         SELECT ('00000000-0000-0000-0000-' || lpad(n::text, 12, '0'))::uuid,
+                $1, 'backup-fixture-' || n, repeat('A', 16),
+                repeat('a', CASE WHEN n % 17 = 0 THEN 90000 ELSE 24 END),
+                '2026-01-01T00:00:00Z'::timestamptz
+         FROM generate_series(1, 403) AS fixture(n)",
+    )
+    .bind(user)
+    .execute(&db)
+    .await
+    .unwrap();
+
+    let result = api(&app, Method::GET, "/api/v1/me/export", Some(LEARNER), None).await;
+    assert_eq!(result.headers()[header::CONTENT_TYPE], "application/zip");
+    let bytes = expect(result, StatusCode::OK).await;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).unwrap();
+
+    let mut private_logs = String::new();
+    archive
+        .by_name("private-logs.ndjson")
+        .unwrap()
+        .read_to_string(&mut private_logs)
+        .unwrap();
+    assert!(private_logs.ends_with('\n'));
+    let large = "a".repeat(90_000);
+    let small = "a".repeat(24);
+    let mut lines = private_logs.lines();
+    for n in (1..=403).rev() {
+        let record: Value = serde_json::from_str(lines.next().unwrap()).unwrap();
+        assert_eq!(record["external_id"], format!("backup-fixture-{n}"));
+        assert_eq!(record["nonce"], "AAAAAAAAAAAAAAAA");
+        assert_eq!(
+            record["ciphertext"],
+            if n % 17 == 0 {
+                large.as_str()
+            } else {
+                small.as_str()
+            }
+        );
+    }
+    assert!(lines.next().is_none());
+
+    for file in ["events.ndjson", "telemetry.ndjson"] {
+        assert_eq!(archive.by_name(file).unwrap().size(), 0);
+    }
+}
+
+#[sqlx::test(migrations = false)]
+#[ignore = "requires DATABASE_URL pointing to a disposable PostgreSQL server"]
 async fn learning_api_and_privacy(db: PgPool) {
     let app = app(db).await;
     let response = api(&app, Method::GET, "/api/v1/me", None, None).await;

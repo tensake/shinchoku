@@ -250,6 +250,9 @@ where
         serde_json::to_writer(&mut data, &event).map_err(Error::internal)?;
         data.push(b'\n');
         if data.len() >= 64 * 1024 {
+            // Compression may apply backpressure; release the decoded record
+            // before awaiting the queue instead of holding it beside the JSON.
+            drop(event);
             send(sender, ZipItem::Data(std::mem::take(&mut data))).await?;
         }
     }
